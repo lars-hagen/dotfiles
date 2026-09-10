@@ -1,8 +1,8 @@
 ---
 description: UI specialist for material visual, layout, interaction, or accessibility work. Minor UI logic and copy stay with the primary agent.
 mode: all
-model: anthropic/claude-opus-5
-variant: medium
+model: cliproxy/claude-fable-5-1
+variant: high
 permission:
   read: allow
   edit: allow

@@ -1,0 +1,366 @@
+#!/usr/bin/env python3
+import argparse
+import base64
+from datetime import datetime, timedelta, timezone
+import ipaddress
+import json
+import re
+import secrets
+import subprocess
+import sys
+import urllib.error
+import urllib.parse
+import urllib.request
+
+
+API = "https://daily-cloudcode-pa.googleapis.com/v1internal"
+KEYCHAIN_PREFIX = b"go-keyring-base64:"
+MAX_RESPONSE_BYTES = 10_000_000
+TAVILY_FALLBACK_NOTE = (
+    "Fallback: Use Tavily extraction if Antigravity private endpoints fail, "
+    "return unexpected errors, or change."
+)
+
+
+class APIError(Exception):
+    def __init__(self, message: str, status: int | None = None) -> None:
+        super().__init__(message)
+        self.status = status
+
+
+def fail(message: str) -> None:
+    print(message, file=sys.stderr)
+    raise SystemExit(1)
+
+
+def escape_metadata(value: str) -> str:
+    return re.sub(r"[\r\n\x00-\x1f\x7f-\x9f]", "", value)
+
+
+def check_public_url(raw_url: str) -> str | None:
+    try:
+        parsed = urllib.parse.urlsplit(raw_url)
+    except Exception as error:
+        return f"Malformed URL: {error}"
+
+    if parsed.scheme not in ("http", "https"):
+        return "URL must use http:// or https://"
+
+    if parsed.username is not None or parsed.password is not None or "@" in parsed.netloc:
+        return "URL must not contain embedded credentials"
+
+    hostname = parsed.hostname
+    if not hostname:
+        return "URL must include a valid hostname"
+
+    hostname = hostname.lower()
+
+    try:
+        ip = ipaddress.ip_address(hostname)
+        if (
+            ip.is_loopback
+            or ip.is_private
+            or ip.is_link_local
+            or ip.is_reserved
+            or ip.is_multicast
+            or ip.is_unspecified
+        ):
+            return f"URL host '{hostname}' is not a public IP address"
+        return None
+    except ValueError:
+        pass
+
+    if hostname == "localhost" or hostname.endswith(".localhost"):
+        return f"URL host '{hostname}' is not a public destination"
+
+    if "." not in hostname:
+        return f"URL host '{hostname}' is a dotless local hostname"
+
+    internal_suffixes = (
+        ".local",
+        ".internal",
+        ".lan",
+        ".localdomain",
+        ".corp",
+        ".home.arpa",
+    )
+    if any(hostname.endswith(suffix) for suffix in internal_suffixes):
+        return f"URL host '{hostname}' is an internal or local domain"
+
+    return None
+
+
+def read_credentials() -> dict:
+    try:
+        stored = subprocess.run(
+            [
+                "security",
+                "find-generic-password",
+                "-s",
+                "gemini",
+                "-a",
+                "antigravity",
+                "-w",
+            ],
+            check=True,
+            capture_output=True,
+        ).stdout.strip()
+        if not stored.startswith(KEYCHAIN_PREFIX):
+            fail("Unsupported Antigravity credential format in macOS Keychain")
+        record = json.loads(base64.b64decode(stored.removeprefix(KEYCHAIN_PREFIX)))
+        if not isinstance(record, dict) or not isinstance(record.get("token"), dict):
+            fail("Antigravity credential record does not contain a valid token")
+        return record["token"]
+    except (OSError, subprocess.CalledProcessError, KeyError, ValueError) as error:
+        fail(f"Cannot read Antigravity credentials: {error}")
+
+
+def expiry_is_close(credentials: dict) -> bool:
+    if not isinstance(credentials, dict):
+        return True
+    raw_expiry = credentials.get("expiry")
+    if not isinstance(raw_expiry, str):
+        return True
+    try:
+        expiry = datetime.fromisoformat(raw_expiry.replace("Z", "+00:00"))
+        if expiry.tzinfo is None:
+            expiry = expiry.replace(tzinfo=timezone.utc)
+        return expiry <= datetime.now(timezone.utc) + timedelta(minutes=5)
+    except (ValueError, OverflowError):
+        return True
+
+
+def refresh_with_agy() -> dict:
+    print("Refreshing Antigravity authentication through agy...", file=sys.stderr)
+    try:
+        subprocess.run(
+            ["agy", "models"],
+            check=True,
+            stdout=subprocess.DEVNULL,
+        )
+    except (OSError, subprocess.CalledProcessError) as error:
+        fail(f"Antigravity authentication refresh failed: {error}\n{TAVILY_FALLBACK_NOTE}")
+    return read_credentials()
+
+
+def credentials() -> dict:
+    current = read_credentials()
+    return refresh_with_agy() if expiry_is_close(current) else current
+
+
+def agy_version() -> str:
+    try:
+        return subprocess.run(
+            ["agy", "--version"],
+            check=True,
+            capture_output=True,
+            text=True,
+        ).stdout.strip()
+    except (OSError, subprocess.CalledProcessError):
+        return "0"
+
+
+def extract_error_detail(raw: bytes) -> str:
+    try:
+        data = json.loads(raw)
+    except (ValueError, UnicodeDecodeError):
+        text = raw.decode("utf-8", errors="replace").strip()
+        return text or "Empty error response"
+
+    if isinstance(data, dict):
+        error_val = data.get("error")
+        if isinstance(error_val, dict):
+            msg = error_val.get("message")
+            if isinstance(msg, str) and msg.strip():
+                return msg.strip()
+        elif isinstance(error_val, str) and error_val.strip():
+            return error_val.strip()
+
+        for key in ("message", "detail", "error_description"):
+            val = data.get(key)
+            if isinstance(val, str) and val.strip():
+                return val.strip()
+
+        return json.dumps(data)
+
+    if isinstance(data, str) and data.strip():
+        return data.strip()
+
+    return raw.decode("utf-8", errors="replace").strip() or "Unknown error response"
+
+
+def post(
+    path: str,
+    payload: dict,
+    access_token: str,
+    version: str,
+    allow_404: bool = False,
+) -> tuple[int, dict]:
+    request = urllib.request.Request(
+        f"{API}:{path}",
+        data=json.dumps(payload).encode(),
+        headers={
+            "Authorization": f"Bearer {access_token}",
+            "Content-Type": "application/json",
+            "User-Agent": f"antigravity/cli/{version}",
+        },
+    )
+    try:
+        with urllib.request.urlopen(request, timeout=60) as response:
+            raw = response.read(MAX_RESPONSE_BYTES + 1)
+            if len(raw) > MAX_RESPONSE_BYTES:
+                raise APIError(f"Antigravity {path} response exceeded 10 MB")
+            try:
+                data = json.loads(raw)
+            except (ValueError, UnicodeDecodeError) as error:
+                raise APIError(f"Antigravity {path} returned malformed JSON: {error}") from error
+            if not isinstance(data, dict):
+                raise APIError(f"Antigravity {path} returned unexpected JSON structure (expected dict)")
+            return response.status, data
+    except urllib.error.HTTPError as error:
+        if error.code == 404 and allow_404:
+            return error.code, {}
+        raw = error.read(MAX_RESPONSE_BYTES)
+        detail = extract_error_detail(raw)
+        raise APIError(
+            f"Antigravity {path} failed with HTTP {error.code}: {detail}",
+            status=error.code,
+        ) from error
+    except (urllib.error.URLError, TimeoutError, ValueError) as error:
+        raise APIError(f"Antigravity {path} failed: {error}") from error
+
+
+def rewritten_url(original_url: str, access_token: str, version: str) -> str:
+    try:
+        _, response = post("rewriteUri", {"originalUri": original_url}, access_token, version)
+    except APIError as error:
+        if error.status == 401:
+            raise
+        return original_url
+
+    for key in ("rewrittenUri", "uri", "url"):
+        value = response.get(key)
+        if isinstance(value, str) and value.startswith(("http://", "https://")):
+            if check_public_url(value) is None:
+                return value
+    return original_url
+
+
+def retrieve(url: str, access_token: str, version: str, force_live: bool) -> tuple[str, str]:
+    if not force_live:
+        status, response = post(
+            "fetchFromTrawlerCache",
+            {"url": url},
+            access_token,
+            version,
+            allow_404=True,
+        )
+        content = response.get("content")
+        if status == 200 and isinstance(content, str) and content.strip():
+            return content, "cache"
+
+    _, response = post(
+        "fetchFromTrawlerCache",
+        {"url": url, "liveFetch": True},
+        access_token,
+        version,
+        allow_404=False,
+    )
+    content = response.get("content")
+    if not isinstance(content, str) or not content.strip():
+        raise APIError("Antigravity returned no page content")
+    return content, "live fetch"
+
+
+def markdown(content: str, base_url: str) -> str:
+    if not re.search(r"<!doctype\s+html|<html[\s>]", content[:2000], re.IGNORECASE):
+        return content
+    try:
+        converted = subprocess.run(
+            ["pandoc", "--from=html", "--to=gfm-raw_html", "--wrap=none"],
+            input=content,
+            check=True,
+            capture_output=True,
+            text=True,
+        ).stdout
+        if not converted.strip():
+            return content
+
+        def make_absolute(match: re.Match) -> str:
+            prefix = match.group(1)
+            destination = match.group(2)
+            is_angle = destination.startswith("<") and destination.endswith(">")
+            target = destination[1:-1] if is_angle else destination
+            if target.startswith(("http://", "https://", "mailto:", "data:", "javascript:")):
+                return match.group(0)
+            joined = urllib.parse.urljoin(base_url, target)
+            new_dest = f"<{joined}>" if is_angle else joined
+            return f"{prefix}{new_dest}"
+
+        link_pattern = re.compile(r"(\]\()(<[^>\r\n]+>|(?:[^\s()]+|\([^\s()]*\))+)")
+        return link_pattern.sub(make_absolute, converted)
+    except (OSError, subprocess.CalledProcessError):
+        return content
+
+
+def perform_fetch(
+    url: str,
+    access_token: str,
+    version: str,
+    force_live: bool,
+) -> tuple[str, str, str]:
+    resolved = rewritten_url(url, access_token, version)
+    content, source = retrieve(resolved, access_token, version, force_live)
+    return resolved, content, source
+
+
+def main() -> None:
+    parser = argparse.ArgumentParser(description="Fetch one exact URL through Antigravity Trawler")
+    parser.add_argument("--live", action="store_true", help="skip Trawler cache and request a live fetch")
+    parser.add_argument("--raw", action="store_true", help="print retrieved content without HTML conversion")
+    parser.add_argument("url")
+    args = parser.parse_args()
+
+    url_error = check_public_url(args.url)
+    if url_error:
+        fail(url_error)
+
+    current = credentials()
+    version = agy_version()
+    token = current.get("access_token")
+    if not isinstance(token, str) or not token:
+        fail("Antigravity credentials do not contain an access_token")
+
+    try:
+        resolved, content, source = perform_fetch(args.url, token, version, args.live)
+    except APIError as error:
+        if error.status == 401:
+            print("Antigravity authentication expired (HTTP 401). Refreshing...", file=sys.stderr)
+            current = refresh_with_agy()
+            token = current.get("access_token")
+            if not isinstance(token, str) or not token:
+                fail("Refreshed Antigravity credentials do not contain an access_token")
+            try:
+                resolved, content, source = perform_fetch(args.url, token, version, args.live)
+            except APIError as retry_error:
+                fail(f"{retry_error}\n{TAVILY_FALLBACK_NOTE}")
+        else:
+            fail(f"{error}\n{TAVILY_FALLBACK_NOTE}")
+
+    boundary = f"PAGE_CONTENT_BOUNDARY_{secrets.token_hex(16)}"
+
+    print("## Retrieval")
+    print(f"- Requested URL: {escape_metadata(args.url)}")
+    if resolved != args.url:
+        print(f"- Rewritten URL: {escape_metadata(resolved)}")
+    print(f"- Method: Antigravity Trawler {source}")
+    print(f"- Retrieved bytes: {len(content.encode('utf-8'))}")
+    print(f"- Content boundary: {boundary}")
+    print("\n## Content")
+    print(f"<{boundary}>")
+    print(content if args.raw else markdown(content, resolved))
+    print(f"</{boundary}>")
+
+
+if __name__ == "__main__":
+    main()

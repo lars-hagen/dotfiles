@@ -272,7 +272,9 @@ playwright-cli attach --extension=chrome
 playwright-cli attach --cdp=chrome
 playwright-cli attach --cdp=msedge
 
-# Connect to a running browser via CDP endpoint
+# Connect to a running browser via CDP endpoint. Only for a browser launched with
+# --remote-debugging-port. For a browser already open via chrome://inspect, the http form
+# 404s — use the DevToolsActivePort ws:// form under "Connecting to your existing browser".
 playwright-cli attach --cdp=http://localhost:9222
 
 # Start with config file
@@ -289,9 +291,71 @@ playwright-cli delete-data
 ## Connecting to your existing browser
 
 To drive a browser you already have open (logged-in sessions, your real profile), attach to
-it. The Playwright extension is the reliable path: plain `--cdp=chrome` needs the browser
-started with remote debugging, and a normally-launched Chrome has no `DevToolsActivePort`,
-so that attach fails.
+it. Chrome 144+ (and Brave) can expose CDP from `chrome://inspect/#remote-debugging` without
+a special launch command. In this mode Playwright's HTTP discovery (`attach --cdp=http://...`)
+404s, because the browser does not serve `/json/version`. Do NOT use the HTTP endpoint for a
+browser the user already has open. Instead, run this exact recipe (uses the browser's
+`DevToolsActivePort` file, no extra dependency). The `echo` prints the resolved values so you
+can see the read worked before attaching:
+
+```bash
+# Brave
+CDP_FILE="$HOME/Library/Application Support/BraveSoftware/Brave-Browser/DevToolsActivePort"; { IFS= read -r CDP_PORT; IFS= read -r CDP_PATH || [[ -n "$CDP_PATH" ]]; } < "$CDP_FILE"
+echo "port: $CDP_PORT path: $CDP_PATH"
+playwright-cli -s=brave attach --cdp="ws://127.0.0.1:${CDP_PORT}${CDP_PATH}"
+```
+
+API Maker also provides a macOS launcher that starts the existing Brave profile in the
+background with CDP bound to localhost and attaches Playwright without changing browser
+profiles or copying authentication state:
+
+```bash
+python3 "$HOME/.config/opencode/skills/api-maker/scripts/brave-cdp.py" start
+python3 "$HOME/.config/opencode/skills/api-maker/scripts/brave-cdp.py" attach --session brave
+```
+
+It never terminates Brave. If Brave was already running without CDP, quit it once and rerun
+`start`. Use `start --foreground` only when the login window must be brought forward.
+
+```bash
+# Chrome
+CDP_FILE="$HOME/Library/Application Support/Google/Chrome/DevToolsActivePort"; { IFS= read -r CDP_PORT; IFS= read -r CDP_PATH || [[ -n "$CDP_PATH" ]]; } < "$CDP_FILE"
+echo "port: $CDP_PORT path: $CDP_PATH"
+playwright-cli -s=chrome attach --cdp="ws://127.0.0.1:${CDP_PORT}${CDP_PATH}"
+```
+
+The attach MUST print `Session <name> created, attached to ...` plus the open tabs. If it
+returns nothing, exits nonzero, or only prints an error, the connection did NOT happen: do
+not proceed and do not claim the browser is connected. Retry the attach once; if it still
+fails, report the exact error output to the user. A silent `(no output)` does not count as a
+connection.
+
+If the user gave a port and it differs from the echo output, say so before attaching.
+If the file does not exist, the browser path is wrong or remote debugging is off: use the
+other browser's file, or fall back to the Playwright extension.
+
+If an `--cdp=http://localhost:PORT` attach 404s (`Unexpected status 404 .../json/version`),
+that is this `chrome://inspect` mode: retry with the `ws://` form above instead of abandoning.
+Use the Playwright extension when remote debugging is unavailable.
+
+The extension CLI accepts only its supported channel names (normally `chrome` or `msedge`).
+For another Chromium browser, keep `--extension=chrome` and override the executable for that
+attach command with `PLAYWRIGHT_MCP_EXECUTABLE_PATH`. Do not pass an invented channel such as
+`--extension=brave`; do not rely on `browser.launchOptions.executablePath` in the CLI config,
+because extension mode resolves its browser separately.
+
+```bash
+# Brave on macOS. PLAYWRIGHT_MCP_EXTENSION_TOKEN is optional when manual extension approval
+# is available; when the user provides a token, pass it only through the environment.
+PLAYWRIGHT_MCP_EXECUTABLE_PATH="/Applications/Brave Browser.app/Contents/MacOS/Brave Browser" \
+PLAYWRIGHT_MCP_EXTENSION_TOKEN="$PLAYWRIGHT_MCP_EXTENSION_TOKEN" \
+playwright-cli -s=brave-extension attach --extension=chrome
+```
+
+Success must still print `Session <name> created, attached to chrome`. The word `chrome` here
+is the extension protocol channel, not proof that Google Chrome was launched. Verify the page
+or browser user agent when browser identity matters. Then follow the mandatory first-navigation
+chain below using the chosen session name, and detach rather than close the external browser.
 
 > **MANDATORY after extension attach:** never issue the first HTTP(S) `goto` as a standalone
 > command. Chain it with the `emulateMedia` command below using `&&`, and append the requested

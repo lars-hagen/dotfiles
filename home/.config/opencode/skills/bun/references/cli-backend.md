@@ -88,6 +88,17 @@ console.log(Bun.embeddedFiles);
 
 This is useful for shipping templates, certificates, SQL files, migrations, or static config without extra deployment steps.
 
+In 1.4, `--asset <file-or-directory>` embeds assets while preserving paths under `/$bunfs/`. `Bun.isStandaloneExecutable` reports whether code is running inside a compiled executable.
+
+### Bundle diagnostics and React compiler
+
+```bash
+bun build ./src/index.ts --outdir ./dist --metafile-md=./dist/meta.md
+bun build ./src/app.tsx --outdir ./dist --react-compiler
+```
+
+`--metafile-md` explains bundle size, entry points, and dependency chains in Markdown. `--react-compiler` runs React's optimizing transform without Babel or SWC.
+
 ### Embedding SQLite
 
 SQLite databases can also be embedded:
@@ -238,7 +249,20 @@ Why this shape:
 
 Avoid `Bun.$` here: it adds shell quoting semantics where you want raw exec, and the failure mode for a missing binary is less obvious than `spawnSync`.
 
-## 2. package.json bin field
+## 2. Script orchestration
+
+Use Bun's built-in orchestration instead of `concurrently` or `npm-run-all`:
+
+```bash
+bun run --parallel build test
+bun run --parallel "build:*"
+bun run --parallel --filter '*' --no-exit-on-error test
+bun run --sequential lint test deploy
+```
+
+Output is script-prefixed. `pre*` and `post*` hooks stay grouped with their main script.
+
+## 3. package.json bin field
 
 For package-style CLIs, register entry points in `package.json`:
 
@@ -260,7 +284,7 @@ console.log("hello");
 
 This is the Bun/Node ecosystem equivalent of Python's `[project.scripts]` entry points. The `bin` field wires commands into package-manager installs; `bun build --compile` produces a standalone native executable instead.
 
-## 3. API Server Patterns
+## 4. API Server Patterns
 
 ### `Bun.serve()` for pure REST APIs
 
@@ -366,7 +390,7 @@ When `http3: true` is set with TLS, Bun binds TCP for HTTP/1.1+2 and UDP for HTT
 
 Bun supports streaming HTTP responses with standard Web APIs. This is useful for logs, SSE-style output, proxies, large downloads, or incremental API responses.
 
-## 4. Shell API (Bun.$)
+## 5. Shell API (Bun.$)
 
 ### Template literal syntax
 
@@ -451,7 +475,7 @@ These help reduce platform-specific shell differences in scripts.
 
 Interpolated values are escaped automatically, which helps prevent shell injection. The main place to be careful is when you deliberately hand off a string to `bash -c`, `sh -c`, or similar shell parsing layers.
 
-## 5. Test Runner
+## 6. Test Runner
 
 See `references/test-runner.md` for the full reference: every flag, modifier chaining, `--changed` / `--parallel` / `--shard`, coverage thresholds, type-level matchers, CI strictness. Quick reminder:
 
@@ -480,7 +504,7 @@ bun test --changed                # only files affected by git changes
 bun test --reporter=junit --reporter-outfile=results.xml
 ```
 
-## 6. Native fetch
+## 7. Native fetch
 
 `fetch()` is built into Bun. No npm package is required.
 
@@ -514,7 +538,7 @@ await fetch("https://example.com", { protocol: "http3" });
 
 HTTP/2 can be enabled globally with `--experimental-http2-fetch` or `BUN_FEATURE_FLAG_EXPERIMENTAL_HTTP2_CLIENT=1`. HTTP/3 Alt-Svc upgrades can be enabled with `--experimental-http3-fetch` or `BUN_FEATURE_FLAG_EXPERIMENTAL_HTTP3_CLIENT=1`. Keep this as experimental guidance, not a production default.
 
-## 7. Environment and .env
+## 8. Environment and .env
 
 See `references/builtin-apis.md` "Environment" for the canonical precedence table and deployment hardening notes. Quick reminders:
 
@@ -530,9 +554,9 @@ env = false
 
 For compiled executables, dotenv loading is enabled by default and can be disabled with `--no-compile-autoload-dotenv`.
 
-## 8. Supervised process cleanup
+## 9. Supervised process cleanup
 
-For Bun scripts or daemons launched by Electron, CI runners, shims, local agents, or other supervisors, use `--no-orphans` on Linux/macOS so Bun exits when the parent process dies and recursively kills descendants it spawned:
+For Bun scripts or daemons launched by Electron, CI runners, shims, local agents, or other supervisors, use `--no-orphans` on Linux, macOS, and Windows so Bun exits when the parent process dies and recursively kills descendants it spawned:
 
 ```bash
 bun --no-orphans run worker
@@ -543,14 +567,14 @@ bun --no-orphans run worker
 noOrphans = true
 ```
 
-This is a no-op on Windows.
+On Windows, Bun 1.4 uses a recursive kill-on-close Job Object and waits on the parent process, so the behavior is no longer a no-op.
 
-## 9. Interactive terminal helpers
+## 10. Interactive terminal helpers
 
 `Bun.Terminal` now works on Windows via ConPTY in addition to POSIX PTYs. Use it with `Bun.spawn({ terminal })` for full-screen terminal tools, shells, and interactive subprocesses. Windows caveats: termios flags are no-ops, output escape sequences may be re-encoded, and input without a child process is buffered.
 
 For simple terminal size and raw-mode needs, `process.stdout.columns`, `process.stdout.rows`, and `process.stdin.setRawMode(true)` are usually simpler.
 
-## 10. POSIX process replacement
+## 11. POSIX process replacement
 
 `process.execve(execPath, args, env)` is available on POSIX and matches Node.js v24. It replaces the current process image and never returns on success. Use only for wrapper/launcher CLIs that need true `execve(2)` semantics; it throws on Windows and from worker threads.

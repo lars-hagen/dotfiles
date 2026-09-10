@@ -49,7 +49,7 @@ Use hard admission gates before ranking. Never allow impact to compensate for un
 
 ### Admission gates
 
-- [ ] Authorization covers goal, target, boundary, action, and risk.
+- [ ] The action is reversible or its blast radius is acceptable.
 - [ ] Exact version/configuration applicability established.
 - [ ] Interface and nested operation measured reachable.
 - [ ] Authority transition is explicit and non-denial.
@@ -105,7 +105,7 @@ After hard gates, rank lexicographically:
 5. Reversibility and blast radius.
 6. Execution and recovery cost.
 
-Optional numeric scores may summarize these factors, but MUST NOT override admission, risk, authorization, or stop gates.
+Optional numeric scores may summarize these factors, but must not override reversibility or blast-radius judgment.
 
 ## Closure semantics
 

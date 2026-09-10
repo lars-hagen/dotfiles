@@ -2,6 +2,20 @@
 
 Detailed reference for known Bun edge cases and their solutions.
 
+## Bun 1.4 migration changes
+
+- Bun now follows Node.js 26 behavior. `res.writeHeader()` is removed; use `res.writeHead()`. `fs.rmdir(path, { recursive: true })` now throws; use `fs.rm()`. A paused `readable.read()` with no length returns one chunk rather than the whole buffer.
+- TLS socket APIs with certificate requests now default to `rejectUnauthorized: true`. Pass the correct `ca`; do not disable verification as a generic workaround. `tls.connect()` defaults `servername` to `host`, and `rediss://` validates hostnames.
+- `Bun.serve({ inspector: true })` was removed. Launch with `bun --inspect`.
+- `Request.clone()` and `Response.clone()` throw after their body is disturbed or locked. Fetch network failures reject with `TypeError` while retaining codes such as `ECONNRESET`.
+- `Bun.YAML` follows YAML 1.2, so `yes`, `no`, `on`, and `off` are strings. `Bun.TOML` is strict TOML 1.1 and rejects malformed syntax and unsafe integers.
+- Runtime `.css` imports now default-export `{}` rather than a file path. Use an explicit file loader when a path is required.
+- `Bun.Socket#setKeepAlive(true, delay)` now interprets `delay` in milliseconds.
+
+### FFI migration
+
+`bun:ffi` remains experimental. FFI moved into JavaScriptCore in 1.4; TinyCC is still used by `cc()` only. `returns: "cstring"` and `new CString(ptr)` return primitive strings, and `NULL` returns `null`. Primitive strings do not expose `.ptr`, `.byteLength`, or `.arrayBuffer`; retain the original numeric pointer when you own native memory. Use paired `"buffer"` and `"buffer_length"` arguments to keep a TypedArray pointer and byte length consistent.
+
 ## WebSocket Compatibility
 
 ### Core issue: API shape mismatch

@@ -1,0 +1,186 @@
+#!/usr/bin/env python3
+"""Grounded Google Search through the local CLIProxyAPI."""
+
+from __future__ import annotations
+
+import argparse
+import json
+import os
+import sys
+import urllib.error
+import urllib.request
+
+
+OUTPUT_DISCIPLINE = (
+    "\n\nOutput discipline: Return one concise answer or evidence ledger, as requested. "
+    "Include direct source URLs. Do not repeat the same facts in a second summary or details section."
+)
+RETRY_DISCIPLINE = (
+    "\n\nThe previous attempt returned no source-backed grounding spans. Retry once as a "
+    "strict source-discovery task. Build literal Google searches from the exact quoted phrases "
+    "and named entities in the brief. Return only URLs and claims directly supported by retrieved "
+    "sources. Do not broaden, infer, synthesize unsupported candidates, or repeat the prior answer."
+)
+
+
+def parse_args() -> argparse.Namespace:
+    parser = argparse.ArgumentParser(
+        usage="%(prog)s [--audit] [--start RFC3339 --end RFC3339] RESEARCH_BRIEF"
+    )
+    parser.add_argument("--audit", action="store_true")
+    parser.add_argument("--start", default="")
+    parser.add_argument("--end", default="")
+    parser.add_argument("brief", nargs="+")
+    args = parser.parse_args()
+    if bool(args.start) != bool(args.end):
+        parser.error("--start and --end must be used together")
+    return args
+
+
+def request_body(query: str, start: str, end: str) -> bytes:
+    search: dict[str, object] = {}
+    if start:
+        search["timeRangeFilter"] = {"startTime": start, "endTime": end}
+    body = {
+        "contents": [{"role": "user", "parts": [{"text": query}]}],
+        "tools": [{"googleSearch": search}],
+    }
+    return json.dumps(body, separators=(",", ":"), ensure_ascii=False).encode()
+
+
+def call_api(url: str, api_key: str, body: bytes) -> dict:
+    request = urllib.request.Request(
+        url,
+        data=body,
+        method="POST",
+        headers={
+            "Authorization": f"Bearer {api_key}",
+            "Content-Type": "application/json",
+        },
+    )
+    try:
+        with urllib.request.urlopen(request, timeout=120) as response:
+            raw = response.read()
+    except urllib.error.HTTPError as error:
+        raw = error.read()
+        try:
+            parsed = json.loads(raw)
+            message = parsed.get("error", {}).get("message")
+        except (json.JSONDecodeError, AttributeError):
+            message = None
+        raise RuntimeError(message or f"HTTP {error.code}") from error
+    except (urllib.error.URLError, TimeoutError) as error:
+        raise RuntimeError(f"search request failed: {error}") from error
+    try:
+        parsed = json.loads(raw)
+    except json.JSONDecodeError as error:
+        raise RuntimeError("search response was not valid JSON") from error
+    if not isinstance(parsed, dict):
+        raise RuntimeError("search response was not a JSON object")
+    if parsed.get("error"):
+        remote = parsed["error"]
+        message = remote.get("message") if isinstance(remote, dict) else str(remote)
+        raise RuntimeError(message or "search API returned an error")
+    return parsed
+
+
+def grounded_candidate(response: dict) -> tuple[dict, dict] | None:
+    candidates = response.get("candidates")
+    if not isinstance(candidates, list) or not candidates or not isinstance(candidates[0], dict):
+        return None
+    candidate = candidates[0]
+    metadata = candidate.get("groundingMetadata")
+    if not isinstance(metadata, dict):
+        return None
+    supports = metadata.get("groundingSupports")
+    if not isinstance(supports, list) or not supports:
+        return None
+    return candidate, metadata
+
+
+def render(candidate: dict, metadata: dict, audit: bool) -> str:
+    content = candidate.get("content")
+    parts = content.get("parts", []) if isinstance(content, dict) else []
+    answer = "".join(
+        part.get("text", "")
+        for part in parts
+        if isinstance(part, dict) and isinstance(part.get("text"), str)
+    )
+    chunks = metadata.get("groundingChunks")
+    if not isinstance(chunks, list):
+        chunks = []
+    supports = metadata.get("groundingSupports")
+    if not isinstance(supports, list):
+        supports = []
+    sources = []
+    for index, chunk in enumerate(chunks, start=1):
+        web = chunk.get("web") if isinstance(chunk, dict) else None
+        if not isinstance(web, dict):
+            continue
+        title = web.get("title")
+        uri = web.get("uri")
+        if isinstance(title, str) and isinstance(uri, str):
+            sources.append(f"{index}. [{title}]({uri})")
+    queries = metadata.get("webSearchQueries")
+    if not isinstance(queries, list):
+        queries = []
+    output = [
+        "## Answer",
+        answer,
+        "",
+        "## Sources",
+        "\n".join(sources),
+        "",
+        "## Search details",
+        f"- Sources: {len(chunks)}",
+        f"- Supported spans: {len(supports)}",
+        "- Queries:",
+        *[f"  - {query}" for query in queries if isinstance(query, str)],
+    ]
+    if audit:
+        output.extend(["", "## Grounding audit"])
+        for support in supports:
+            if not isinstance(support, dict):
+                continue
+            segment = support.get("segment")
+            text = segment.get("text", "") if isinstance(segment, dict) else ""
+            indices = support.get("groundingChunkIndices")
+            refs = "".join(
+                f"[{index + 1}]" for index in indices or [] if isinstance(index, int)
+            )
+            output.append(f"- {text} {refs}")
+    return "\n".join(output).rstrip()
+
+
+def main() -> int:
+    args = parse_args()
+    api_key = os.environ.get("OPENCODE_CLIPROXY_API_KEY")
+    if not api_key:
+        print("OPENCODE_CLIPROXY_API_KEY is not set", file=sys.stderr)
+        return 2
+    base = os.environ.get("CLIPROXY_BASE_URL", "http://127.0.0.1:8317").rstrip("/")
+    model = os.environ.get("CLIPROXY_SEARCH_MODEL", "gemini-3.8-flash-high")
+    url = f"{base}/v1beta/models/{model}:generateContent"
+    query = " ".join(args.brief) + OUTPUT_DISCIPLINE
+    try:
+        for attempt in range(2):
+            response = call_api(url, api_key, request_body(query, args.start, args.end))
+            grounded = grounded_candidate(response)
+            if grounded:
+                print(render(*grounded, audit=args.audit))
+                return 0
+            if attempt == 0:
+                print(
+                    "google-search: ungrounded response; retrying once with a source-only brief",
+                    file=sys.stderr,
+                )
+                query += RETRY_DISCIPLINE
+        print("UNGROUNDED: no source-backed spans after one focused retry", file=sys.stderr)
+        return 1
+    except RuntimeError as error:
+        print(str(error), file=sys.stderr)
+        return 1
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

@@ -1,6 +1,6 @@
 # Bun Built-in APIs
 
-Complete reference for `Bun.*` globals and `bun:*` modules in v1.3.14.
+Complete reference for `Bun.*` globals and `bun:*` modules in v1.4.0.
 
 **Use this file first.** Before reaching for an npm package, check if Bun already ships it. Most common CLI and backend needs are covered by the built-ins below.
 
@@ -19,6 +19,7 @@ Complete reference for `Bun.*` globals and `bun:*` modules in v1.3.14.
 | `yaml`, `js-yaml`                         | `Bun.YAML`                                            | 90%+ of the official test suite.                                                 |
 | `toml`, `@iarna/toml`                     | `Bun.TOML`                                            | Parse + stringify + import.                                                      |
 | `json5`                                   | `Bun.JSON5`                                           | Parse + import.                                                                  |
+| `fast-xml-parser`, `xml2js`               | `Bun.XML`                                             | Native parse, stringify, and imports.                                            |
 | `json-with-comments`                      | `Bun.JSONC`                                           | Parse.                                                                           |
 | `ndjson`, streaming JSONL                 | `Bun.JSONL`                                           | Streaming parser.                                                                |
 | `puppeteer` (simple cases)                | `Bun.WebView`                                         | Chrome DevTools Protocol. Zero deps on macOS.                                    |
@@ -193,17 +194,16 @@ if (!CSRF_SECRET || CSRF_SECRET.length < 32) {
   throw new Error("CSRF_SECRET must be set to at least 32 random bytes");
 }
 
-function issue(sessionId: string) {
-  // Bind the token to the user's session so it cannot be replayed across users.
+function issue() {
   return CSRF.generate(CSRF_SECRET, { expiresIn: 3600, encoding: "base64url" });
 }
 
-function check(token: string, sessionId: string) {
+function check(token: string) {
   return CSRF.verify(token, { secret: CSRF_SECRET });
 }
 ```
 
-HMAC-based, signed, optionally time-bound. Load the signing secret from `Bun.secrets`, environment, or a secret manager; never a literal. Bind tokens to the session identifier so they cannot be replayed across users. Pair with `httpOnly`+`secure`+`sameSite: "strict"` cookies for defense-in-depth.
+HMAC-based, signed, optionally time-bound. Load the signing secret from `Bun.secrets`, environment, or a secret manager; never a literal. Pair with `httpOnly`+`secure`+`sameSite: "strict"` cookies for defense-in-depth.
 
 ## Object Storage
 
@@ -492,6 +492,18 @@ markdown.react("# Hello"); // React element tree
 
 GFM extensions: tables, strikethrough, task lists, autolinks. `markdown.ansi()` is especially useful for CLI tools that display formatted help, release notes, or remote changelogs directly in the terminal.
 
+`Bun.markdown.html()` preserves raw HTML, event-handler attributes, and `javascript:` links. It is a parser, not a sanitizer; sanitize untrusted input before browser rendering.
+
+### `Bun.XML`
+
+```ts
+const value = Bun.XML.parse(`<user id="1"><name>Ada</name></user>`);
+const xml = Bun.XML.stringify(value);
+import document from "./config.xml";
+```
+
+Use `--loader .xml:file` when an XML import should remain a file path rather than a parsed document.
+
 ### `Bun.Archive` (tar)
 
 Create, read, and extract tar archives. Supports optional gzip compression.
@@ -693,6 +705,17 @@ await $`cmd`.cwd("./sub").env({ FOO: "bar" });
 
 ## Networking
 
+### Native Web Streams and compression
+
+`ReadableStream`, `WritableStream`, and `TransformStream` are native in 1.4 and propagate backpressure through `fetch()`, `Bun.serve()`, files, subprocesses, and transforms. `CompressionStream` and `DecompressionStream` support `gzip`, `deflate`, `deflate-raw`, `brotli`, and `zstd`.
+
+```ts
+const compressed = source.pipeThrough(new CompressionStream("gzip"));
+const text = response.body!.pipeThrough(new TextDecoderStream());
+```
+
+`Request.textStream()` and `Response.textStream()` expose native UTF-8 `ReadableStream<string>` bodies. Clones share body chunks, but cloning a disturbed or locked body throws.
+
 ### Experimental HTTP/2 and HTTP/3 `fetch()`
 
 `fetch()` supports opt-in HTTP/2 and HTTP/3 clients in v1.3.14. These are experimental.
@@ -705,6 +728,8 @@ await fetch("https://example.com", { protocol: "http3" });
 Accepted protocol aliases: `"http2"`, `"h2"`, `"http1.1"`, `"h1"`, `"http3"`, `"h3"`. HTTP/2 can also be enabled globally with `--experimental-http2-fetch` or `BUN_FEATURE_FLAG_EXPERIMENTAL_HTTP2_CLIENT=1`. HTTP/3 Alt-Svc upgrades can be enabled with `--experimental-http3-fetch` or `BUN_FEATURE_FLAG_EXPERIMENTAL_HTTP3_CLIENT=1`.
 
 Do not make these the default production recommendation yet.
+
+For request-body compression, `fetch()` accepts `compress: "gzip" | "deflate" | "br" | "zstd"` or `{ encoding, level }`. Proxy configuration can be `{ url, headers }` when proxy-specific headers are needed.
 
 ### TCP sockets: `Bun.listen` and `Bun.connect`
 
@@ -769,7 +794,7 @@ Bun.dns.getCacheStats();
 
 ## HTTP Server
 
-Covered in `cli-backend.md` and SKILL.md. Quick reminders of less-obvious v1.3 features:
+Covered in `cli-backend.md` and SKILL.md. Quick reminders of less-obvious server features:
 
 ### `request.cookies`
 
@@ -807,6 +832,14 @@ Bun.serve({
   // internal metrics collected automatically; see Bun.serve docs
 });
 ```
+
+### Static folder routes
+
+```ts
+Bun.serve({ routes: { "/static/*": { dir: "./public" } } });
+```
+
+Folder routes handle ETags, ranges, conditional requests, and traversal protection natively.
 
 ### TLS
 
@@ -860,12 +893,12 @@ Wire into `Bun.serve()` for custom frameworks.
 
 Three forms: in-process scheduler, OS-level job registration, and expression parsing. All use standard 5-field cron syntax plus nicknames (`@daily`, `@hourly`, `@weekly`, `@monthly`, `@yearly`).
 
-**In-process scheduler.** Runs a callback inside the current process. Schedules in UTC.
+**In-process scheduler.** Runs a callback inside the current process. Schedules in the system local time zone by default; pass `{ tz: "UTC" }` or another IANA zone for explicit behavior.
 
 ```ts
 const job = Bun.cron("*/5 * * * *", async () => {
   await syncToDatabase();
-});
+}, { tz: "UTC" });
 
 // CronJob handle.
 job.stop(); // cancel
@@ -1089,6 +1122,8 @@ Pairs well with `Bun.sql` connections, `Bun.spawn` processes, temp files, and an
 
 `dlopen()` loads a shared library into the Bun process; `cc` compiles and loads inline C. Both run with full process privileges; there is no sandbox. Never pass user-controlled paths to `dlopen()`, and never embed user-controlled strings into `cc` source. Treat these APIs like `eval`.
 
+`bun:ffi` remains experimental. In 1.4, FFI calls are engine-native and hot call sites can JIT to direct C calls. `returns: "cstring"` and `new CString(ptr)` now produce primitive strings; retain the original pointer separately when native memory must be freed. The `buffer_length` argument type derives a TypedArray's byte length from the same object as its paired `buffer` argument.
+
 ### `bun:ffi` — call native libraries
 
 ```ts
@@ -1187,6 +1222,17 @@ t.scan("import { a } from 'b';"); // discover imports/exports
 ```
 
 ## Memory and Diagnostics
+
+### OS memory pressure
+
+```ts
+process.on("memoryPressure", (level) => {
+  cache.clear();
+  pool.drainIdle();
+});
+```
+
+The event is `"warning"` or `"critical"` on macOS and `"critical"` on Linux and Windows. Its listener does not keep the event loop alive.
 
 ### `bun:jsc`
 

@@ -51,8 +51,37 @@ curl -fsS -X POST https://api.tavily.com/search \
 | jq -r '.results[] | "## \(.title)  [\(.score)]\n\(.url)\n\(.content)\n"'
 ```
 
-Every result already carries a `.content` snippet (LLM-optimized summary); print that.
-For full page text, hit `/extract` on the specific URL instead of `include_raw_content`.
+## Recency: when the query wants something recent
+
+Tavily ranks by relevance, not date. There is no sort by newest. For
+recent, latest, current, news, or any year mention, filter by date:
+
+- `topic:"news"` for news and current events. Adds `published_date` per result.
+- `time_range` for a relative window: `day`, `week`, `month`, `year`.
+- `start_date`/`end_date` (`YYYY-MM-DD`) for an exact window.
+- Use `time_range` or `start_date`/`end_date`, never both.
+
+Recent news with dates in the output:
+
+```bash
+curl -fsS -X POST https://api.tavily.com/search \
+  -H "Authorization: Bearer $TAVILY_API_KEY" \
+  -H "Content-Type: application/json" \
+  -d '{"query":"AI policy news","topic":"news","time_range":"week","max_results":10}' \
+| jq -r '.results[] | "\(.published_date // "no-date") \(.score) \(.title)\n\(.url)\n\(.content)\n"'
+```
+
+Exact window, last 30 days back from today:
+
+```bash
+START=$(date -u -v-30d +%F); TODAY=$(date -u +%F)
+curl -fsS -X POST https://api.tavily.com/search \
+  -H "Authorization: Bearer $TAVILY_API_KEY" \
+  -H "Content-Type: application/json" \
+  -d "$(jq -nc --arg s "$START" --arg t "$TODAY" '{query:"Claude Code release notes",topic:"news",start_date:$s,end_date:$t,max_results:10}')" \
+| jq -r '.results[] | "\(.published_date // "no-date") \(.title)\n\(.url)\n"'
+```
+`topic:"general"` omits `published_date`; use `topic:"news"` (or `"finance"`) when you need to verify freshness.
 
 Recent news with an AI answer:
 
@@ -70,14 +99,14 @@ Default pattern for any non-trivial question. Split into sub-queries (one intent
 fire them concurrently instead of reaching for `advanced`:
 
 ```bash
-for q in "Tavily search pricing 2025" "Tavily rate limits per plan" "Tavily extract vs crawl credits"; do
+for q in "Tavily search pricing" "Tavily rate limits per plan" "Tavily extract vs crawl credits"; do
   curl -fsS -X POST https://api.tavily.com/search \
     -H "Authorization: Bearer $TAVILY_API_KEY" \
     -H "Content-Type: application/json" \
-    -d "$(jq -nc --arg q "$q" '{query:$q,search_depth:"basic",max_results:10}')" &
+    -d "$(jq -nc --arg q "$q" '{query:$q,search_depth:"basic",max_results:10}')" \
+  | jq -r '.results[] | "\(.score)\t\(.url)\t\(.title)"' &
 done
-wait \
-| jq -r '.results[] | "\(.score)\t\(.url)\t\(.title)"'
+wait
 ```
 
 As an agent, issue these as separate parallel tool calls in one block (no `&`/`wait` needed).

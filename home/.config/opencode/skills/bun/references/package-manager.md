@@ -1,6 +1,6 @@
 # Bun Package Manager
 
-Complete reference for `bun install`, `bun add`, `bun pm`, and related commands in v1.3.14.
+Complete reference for `bun install`, `bun add`, `bun pm`, and related commands in v1.4.0.
 
 ## Core Commands
 
@@ -12,6 +12,9 @@ Complete reference for `bun install`, `bun add`, `bun pm`, and related commands 
 | `bun update [<pkg>]`                | Update dependencies.                                  |
 | `bun outdated`                      | List dependencies with newer versions available.      |
 | `bun audit`                         | Scan dependencies for known CVEs.                     |
+| `bun audit fix`                     | Upgrade vulnerable packages to safe versions.         |
+| `bun dedupe`                        | Remove compatible duplicate versions from `bun.lock`. |
+| `bun prune`                         | Remove extraneous packages from `node_modules`.       |
 | `bun why <pkg>`                     | Explain why a package is installed.                   |
 | `bun info <pkg>`                    | Show npm registry metadata.                           |
 | `bun link` / `bun unlink`           | Cross-project package linking.                        |
@@ -261,11 +264,44 @@ Uses the same advisory database as `npm audit`.
 
 ```bash
 bun audit
-bun audit --severity=high
+bun audit --audit-level=high
+bun audit --ignore GHSA-xxxx-xxxx-xxxx
 bun audit --json > report.json
 ```
 
 Run in CI to fail builds on high-severity vulnerabilities.
+
+### `bun audit fix`
+
+```bash
+bun audit fix             # lowest safe versions allowed by declared ranges
+bun audit fix --dry-run   # preview without writing
+bun audit fix --latest    # rewrite your ranges when a fix requires a new major
+```
+
+The command re-audits after installation and exits nonzero if applicable vulnerabilities remain. Review patched dependencies after an upgrade because their existing patches may need to be recreated.
+
+## `bun dedupe`
+
+Re-resolves compatible ranges onto versions already in `bun.lock`, then installs without changing `package.json`.
+
+```bash
+bun dedupe
+bun dedupe --dry-run
+bun dedupe --check          # CI: exit 1 if removable duplicates exist
+bun dedupe --lockfile-only
+```
+
+## `bun prune`
+
+Removes packages from `node_modules` that are absent from `bun.lock`.
+
+```bash
+bun prune
+bun prune --dry-run
+bun prune --production      # also remove devDependencies after a build stage
+bun prune --production --filter app
+```
 
 ## Security Scanner API
 
@@ -331,6 +367,8 @@ Or use `bun install --trust <pkg>` to trust and install in one step.
 | `bun pm hash`                   | Print the lockfile hash.                   |
 | `bun pm whoami`                 | Print the authenticated npm user.          |
 | `bun pm default-trusted`        | Print packages trusted by default.         |
+| `bun pm licenses`               | Group installed packages by license.       |
+| `bun pm diff <pkg>`             | Compare package versions or local vs registry contents. |
 
 ### `bun pm version`
 
@@ -428,6 +466,19 @@ Force specific versions across the tree, useful for security patches or conflict
 ```
 
 Yarn-style `resolutions` also works. Bun reads both.
+
+Bun 1.4 also accepts nested/scoped forms from npm, Yarn (`a/b`), and pnpm (`a>b`), plus version-scoped keys such as `"lodash@<4.17.21": "4.17.21"`.
+
+## 1.4 workspace operations
+
+```bash
+bun add zod --filter api
+bun remove lodash --filter '!legacy'
+bun add react --catalog              # write root catalog + catalog: reference
+bun add react --catalog=react19      # named catalog
+```
+
+Workspace filters can select dependencies (`web...`), dependents (`...web`), or exclusions (`!pkg`). New workspace projects default to the isolated linker; existing lockfiles retain their previous linker to avoid layout changes.
 
 ## `bunfig.toml` Install Section
 

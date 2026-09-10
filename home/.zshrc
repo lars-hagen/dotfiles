@@ -1,3 +1,5 @@
+# together completions
+fpath=(/Users/lars/.zsh/completions $fpath)
 typeset -U PATH
 
 # Detect OS
@@ -384,3 +386,7 @@ autoload -Uz compinit && compinit -C
 
 # Added by Cap
 export PATH="/Users/lars/.cap/bin:$PATH"
+
+# Added by LM Studio CLI (lms)
+export PATH="$PATH:/Users/lars/.lmstudio/bin"
+# End of LM Studio CLI section

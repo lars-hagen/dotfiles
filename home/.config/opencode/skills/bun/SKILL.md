@@ -1,13 +1,13 @@
 ---
 name: bun
 description: >-
-  Bun v1.3.14 (May 2026). Bun-first CLIs, services, dev servers, builds,
+  Bun v1.4.0 (August 2026). Bun-first CLIs, services, dev servers, builds,
   tests, and package management. Covers every built-in API that replaces
   common npm packages (Bun.sql, Bun.redis, Bun.secrets, Bun.WebView,
   Bun.Image, Bun.cron, Bun.Glob, Bun.semver, Bun.YAML, Bun.s3, Bun.Archive,
-  Bun.CSRF, parseArgs), runtime flags including --no-orphans and experimental
+  Bun.CSRF, Bun.XML, native CompressionStream, parseArgs), runtime flags including --no-orphans and experimental
   HTTP/2+HTTP/3 fetch, bun test (--changed, --parallel, --shard),
-  package manager (catalogs, isolated installs, security scanner, audit,
+  package manager (catalogs, isolated installs, security scanner, audit fix,
   global virtual store, patch, publish), and frontend dev server (bunfig.toml,
   Bun.serve including experimental HTTP/3, index.html entrypoints,
   import.meta.hot, Tauri+Bun, SolidJS/React/Tailwind with Bun, WebSocket/ws
@@ -17,9 +17,9 @@ description: >-
   misconceptions about Bun's built-in APIs.
 ---
 
-# Bun (v1.3.14)
+# Bun (v1.4.0)
 
-Bun is an all-in-one JS/TS toolkit: runtime, bundler, package manager, test runner, and frontend dev server with browser HMR. This skill is maintained for v1.3.14.
+Bun is an all-in-one JS/TS toolkit: runtime, bundler, package manager, test runner, and frontend dev server with browser HMR. This skill is maintained for v1.4.0, the first Rust-based release, with Node.js 26 compatibility as its baseline.
 
 Docs index for agent-friendly navigation: <https://bun.sh/llms.txt>
 
@@ -31,7 +31,8 @@ Docs index for agent-friendly navigation: <https://bun.sh/llms.txt>
 4. In production, always `bun install --frozen-lockfile --production` ahead of time and run with `--no-install`. Never `--analyze` on untrusted source.
 5. Before adding `sharp`, check whether `Bun.Image` covers the resize, convert, metadata, placeholder, or response-body workflow.
 6. HTTP/3 in `Bun.serve()` and HTTP/2/HTTP/3 `fetch()` are experimental. Do not recommend them for production unless the user explicitly asks for an experiment.
-7. For supervised Bun processes on Linux/macOS, use `--no-orphans` so spawned child trees die when the parent supervisor is killed.
+7. For supervised Bun processes, use `--no-orphans` so spawned child trees die when the parent supervisor is killed. Bun 1.4 supports this on Linux, macOS, and Windows.
+8. `Bun.markdown.html()` does not sanitize output. Sanitize untrusted Markdown before placing its HTML in a page.
 
 ## Decision Guide
 
@@ -45,7 +46,7 @@ Docs index for agent-friendly navigation: <https://bun.sh/llms.txt>
 | Server-side hot reload                                                  | `bun --hot server.ts`                                                                                                |
 | Browser HMR                                                             | `bun ./index.html` or `Bun.serve()` with `development: true`                                                         |
 | Image resize / convert / metadata                                       | `Bun.Image` or `Bun.file(path).image()`                                                                              |
-| Supervisor-safe scripts / daemons                                       | `bun --no-orphans ...` on Linux/macOS                                                                                |
+| Supervisor-safe scripts / daemons                                       | `bun --no-orphans ...` on Linux, macOS, and Windows                                                                  |
 | HTTP/2 or HTTP/3 client experiment                                      | `fetch(url, { protocol: "http2" })`, `fetch(url, { protocol: "http3" })`, or experimental flags                      |
 | HTTP/3 server experiment                                                | `Bun.serve({ tls, http3: true })`                                                                                    |
 | Building a CLI                                                          | `Bun.build({ compile: true })` or `bun build --compile`. See [references/cli-backend.md](references/cli-backend.md). |
@@ -53,6 +54,8 @@ Docs index for agent-friendly navigation: <https://bun.sh/llms.txt>
 | Package manager commands (why, audit, patch, catalogs, workspaces, ...) | See [references/package-manager.md](references/package-manager.md).                                                  |
 | Test runner flags (`--changed`, `--parallel`, `--shard`, ...)           | See [references/test-runner.md](references/test-runner.md).                                                          |
 | Runtime flags (profiling, preconnects, auto-install, ...)               | See [references/runtime-flags.md](references/runtime-flags.md).                                                      |
+| Concurrent package scripts                                              | `bun run --parallel build test`; use `--sequential` for ordered execution                                            |
+| Vulnerability remediation / lockfile cleanup                            | `bun audit fix`, `bun dedupe`, and `bun prune`                                                                       |
 
 ## Built-in Replacements for npm Packages
 
@@ -71,6 +74,7 @@ Bun ships most of the common CLI and backend stack. **Check here before reaching
 | `yaml`, `js-yaml`                       | `Bun.YAML`                                                                                                   |
 | `toml`, `@iarna/toml`                   | `Bun.TOML`                                                                                                   |
 | `json5`                                 | `Bun.JSON5`                                                                                                  |
+| `fast-xml-parser`, `xml2js`             | `Bun.XML`                                                                                                    |
 | `puppeteer` (simple cases)              | `Bun.WebView` (headless browser via CDP)                                                                     |
 | `tar`, `node-tar`                       | `Bun.Archive`                                                                                                |
 | `patch-package`                         | `bun patch`                                                                                                  |
@@ -148,6 +152,7 @@ One-line summary of every `Bun.*` API and `bun:*` module. For signatures and exa
 
 - `Bun.YAML`, `Bun.TOML`
 - `Bun.JSON5`, `Bun.JSONC`, `Bun.JSONL` (streaming)
+- `Bun.XML` - native XML parse, stringify, and imports
 - `Bun.markdown` - GFM parser + renderer
 - `Bun.Archive` - tar create/extract
 - Import attributes: `with { type: "text" | "file" | "sqlite" | "json" }`
@@ -157,6 +162,7 @@ One-line summary of every `Bun.*` API and `bun:*` module. For signatures and exa
 - `Bun.zstdCompress` / `Decompress` (sync + async)
 - `Bun.gzipSync`, `Bun.gunzipSync`, `Bun.deflateSync`, `Bun.inflateSync`
 - `fetch()` auto-decompresses zstd, br, gzip
+- Native `CompressionStream` / `DecompressionStream` support gzip, deflate, deflate-raw, brotli, and zstd
 
 **Cookies and HTTP helpers**
 
@@ -194,6 +200,7 @@ One-line summary of every `Bun.*` API and `bun:*` module. For signatures and exa
 **Memory and diagnostics**
 
 - `Bun.gc`, `Bun.shrink` - force GC and release memory
+- `process.on("memoryPressure")` - clear caches or idle pools before the OS kills the process
 - `Bun.generateHeapSnapshot`
 - `bun:jsc`: `memoryUsage`, `heapStats`, `heapSize`, `estimateShallowMemoryUsageOf`
 
@@ -209,6 +216,10 @@ One-line summary of every `Bun.*` API and `bun:*` module. For signatures and exa
 | Run tests             | `bun test`                                      |
 | Dev server from HTML  | `bun ./index.html`                              |
 | Production HTML build | `bun build ./index.html --outdir dist --minify` |
+| Run scripts in parallel | `bun run --parallel build test`                |
+| Fix vulnerable packages | `bun audit fix`                                |
+| Dedupe the lockfile      | `bun dedupe`                                   |
+| Remove extraneous deps   | `bun prune`                                    |
 
 ## Common Misconceptions
 
@@ -233,7 +244,8 @@ Agents frequently get these wrong. Read this section first.
 | "`bun.lockb` is still the default"                | **Outdated.** As of v1.3, the default lockfile is the text-format `bun.lock`. Older binary `bun.lockb` still works.                                                                                                          |
 | "`bun test` is just a Jest clone"                 | **Incomplete.** v1.3 adds `--changed` (git-aware), `--parallel=N`, `--shard=M/N`, `--isolate`, `test.concurrent`, `test.serial`, `test.failing`, `expectTypeOf`. See [references/test-runner.md](references/test-runner.md). |
 | "Plugins run during `bun install`"                | **Misleading.** Install-time lifecycle scripts are disabled by default in Bun for security. Use `trustedDependencies` in `package.json` or `bun install --trust`.                                                            |
-| "HTTP/3 in Bun is production-ready"               | **Incorrect.** HTTP/3 support in `Bun.serve()` and `fetch()` is highly experimental in v1.3.14.                                                                                                                              |
+| "HTTP/3 in Bun is production-ready"               | **Incorrect.** HTTP/3 support in `Bun.serve()` and `fetch()` remains experimental in v1.4.0.                                                                                                                                 |
+| "Playwright or Vitest cannot run under Bun"        | **Outdated.** Bun 1.4 runs Playwright, including its test runner and UI mode, and Vitest, including coverage and worker pools.                                                                                                |
 
 ### What Bun Does NOT Have (vs Vite)
 
@@ -509,6 +521,12 @@ Bun.serve({
 });
 ```
 
+Static directory routes are native in 1.4 and include range, conditional request, and traversal protections:
+
+```ts
+Bun.serve({ routes: { "/static/*": { dir: "./public" } } });
+```
+
 ### Shell API
 
 Bun's `$` template literal replaces subprocess calls. Cross-platform, safe by default.
@@ -522,7 +540,7 @@ const { exitCode } = await $`cmd`.nothrow().quiet(); // no throw on error
 
 ### Test runner
 
-`bun test` is Jest-compatible with Bun-specific extensions: `--changed` (git-aware), `--parallel=N`, `--shard=M/N`, `--isolate`, `test.concurrent`, `test.serial`, `test.failing`, `expectTypeOf`. Full flag and modifier reference in [references/test-runner.md](references/test-runner.md).
+`bun test` is Jest-compatible with Bun-specific extensions: `--changed` (git-aware), `--parallel=N`, `--shard=M/N`, `--timings`, `--isolate`, `test.concurrent`, `test.serial`, `test.failing`, `expectTypeOf`. Full flag and modifier reference in [references/test-runner.md](references/test-runner.md).
 
 ```ts
 import { test, expect, mock, describe, beforeAll } from "bun:test";
@@ -533,7 +551,7 @@ test("example", () => {
 
 ### Package manager
 
-`bun install`, `bun add`, `bun why`, `bun audit`, `bun publish`, `bun patch`, `bun pm pkg/pack/version`, catalogs, isolated installs, security scanner, `minimumReleaseAge`. Full coverage in [references/package-manager.md](references/package-manager.md).
+`bun install`, `bun add`, `bun why`, `bun audit fix`, `bun dedupe`, `bun prune`, `bun publish`, `bun patch`, `bun pm pkg/pack/version/licenses/diff`, catalogs, isolated installs, security scanner, `minimumReleaseAge`. Full coverage in [references/package-manager.md](references/package-manager.md).
 
 Production CI/Docker checklist (from `references/package-manager.md` "Production Install Checklist"):
 
@@ -566,4 +584,4 @@ See [references/quirks.md](references/quirks.md) for detailed workarounds.
 
 5. **Tailwind v4 content detection can fail silently in Bun's bundler** - `bun-plugin-tailwind` may generate base/preflight styles but zero utility classes when Tailwind's oxide scanner does not auto-detect source files. If utility classes are missing, add `@source "../../src"` (or appropriate relative path) in your CSS. Without it, the app looks unstyled despite no errors. See [references/quirks.md](references/quirks.md).
 
-6. **`--no-orphans` is platform-specific** - it protects Linux/macOS supervised child trees, but is a no-op on Windows.
+6. **Bun 1.4 has Node.js 26 behavior changes** - strict TLS defaults, stream reads, `fs.rmdir({ recursive: true })`, and several test matcher/mock semantics changed. Read [references/quirks.md](references/quirks.md) before diagnosing a migration regression.

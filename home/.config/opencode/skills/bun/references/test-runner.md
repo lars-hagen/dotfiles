@@ -1,6 +1,6 @@
 # Bun Test Runner
 
-Complete reference for `bun test` in v1.3.14. Jest-compatible API with Bun-specific enhancements.
+Complete reference for `bun test` in v1.4.0. Jest-compatible API with Bun-specific enhancements.
 
 ## Flags Cheatsheet
 
@@ -29,9 +29,12 @@ Complete reference for `bun test` in v1.3.14. Jest-compatible API with Bun-speci
 | `--path-ignore-patterns=<glob>`      | Skip matching test files.                                                |
 | `--changed[=<ref>]`                  | Only run test files affected by changes vs git HEAD or given ref.        |
 | `--isolate`                          | Each test file in a fresh global object.                                 |
+| `--no-isolate`                       | With `--parallel`, reuse a worker global/module registry for speed.       |
 | `--parallel=<n>`                     | Run files in N worker processes. Implies `--isolate`. Default CPU count. |
 | `--parallel-delay=<ms>`              | Delay before spawning workers after the first. Default 5.                |
 | `--shard=<m>/<n>`                    | Run shard M of N. For splitting tests across CI jobs.                    |
+| `--timings=<file>`                   | Balance shards/workers using recorded per-file durations.                |
+| `--update-timings`                   | Write measured durations to the first timings file.                      |
 
 ## High-Value Flags
 
@@ -70,6 +73,15 @@ bun test --shard=4/4
 ```
 
 Works with `--parallel` and `--randomize` together.
+
+Use timings when test files vary greatly in duration:
+
+```bash
+bun test --parallel --timings=.test-timings.json --update-timings
+bun test --shard=1/4 --timings=.test-timings.json
+```
+
+Bun starts the slowest files first and balances shards by estimated total time.
 
 ### `--rerun-each` and `--retry`
 
@@ -285,6 +297,16 @@ test("uses fake date", () => {
 ```
 
 Interacts with `Date`, `setTimeout`, `setInterval`, and `performance.now()` depending on configuration. See the mock-clock guide for edge cases.
+
+In 1.4, fake timers also advance in-process `Bun.cron()` jobs.
+
+## Bun 1.4 matcher and mock changes
+
+- `jest.resetAllMocks()` and `vi.resetAllMocks()` now reset implementations to return `undefined`; in 1.3 they behaved like `clearAllMocks()`.
+- `toContain()` compares iterable elements with `===`, so `[-0]` contains `0`, while `[NaN]` does not contain `NaN`.
+- `toEqual()` and `Bun.deepEquals()` compare Temporal values by value.
+- `vi` is defined by default, and `onTestFinished(callback)` runs teardown immediately after the current test.
+- Mocks and spies implement `Symbol.dispose`, so `using spy = spyOn(...)` restores them at scope exit.
 
 ## Coverage
 

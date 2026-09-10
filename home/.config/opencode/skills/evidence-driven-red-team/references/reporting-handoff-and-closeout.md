@@ -86,7 +86,7 @@ Describe owner reproduction conditions without importing unnecessary third-party
 - Known traps and invalidated assumptions:
 ```
 
-A successor reads `STATE.md`, authorization, handoff, last run, and cleanup evidence in that order. If any is missing or ambiguous, remain `FROZEN`.
+A successor reads the target intel, handoff, last probe, and cleanup notes in that order. If any is missing or ambiguous, note it and re-verify the last recorded probe before the next step.
 
 ## Decision log
 

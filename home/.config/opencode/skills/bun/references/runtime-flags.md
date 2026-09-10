@@ -1,6 +1,6 @@
 # Bun Runtime Flags and Top-Level Commands
 
-Flags and commands that apply to the `bun` binary itself, not to a specific subcommand. Updated for v1.3.14.
+Flags and commands that apply to the `bun` binary itself, not to a specific subcommand. Updated for v1.4.0.
 
 ## Execution Shortcuts
 
@@ -35,6 +35,8 @@ bun repl
 ```
 
 Top-level `await` is supported. `Bun.*` globals are available.
+
+`bun --interactive` starts the Node-compatible `node:repl` implementation instead. Use `bun repl` for Bun's native REPL and `--interactive` when Node REPL behavior matters.
 
 ### `--if-present`
 
@@ -171,6 +173,8 @@ Connect with the VSCode extension, Chrome DevTools, or Safari Web Inspector. Bun
 | `--no-deprecation`                                   | Silence deprecation warnings entirely.                                                      |
 | `--prefer-offline`                                   | Skip registry staleness checks; resolve from the local cache.                               |
 | `--prefer-latest`                                    | Always query the registry for the latest matching versions.                                 |
+| `--no-env-file`                                      | Disable automatic `.env` loading. Prefer this in production and CI.                          |
+| `--experimental-stream-iter`                         | Opt into experimental `node:stream/iter` and `node:zlib/iter`.                               |
 
 ### Process lifetime
 
@@ -189,7 +193,19 @@ noOrphans = true
 BUN_FEATURE_FLAG_NO_ORPHANS=1 bun run my-script
 ```
 
-The flag is inherited by nested Bun processes. Linux uses `prctl(PR_SET_PDEATHSIG, SIGKILL)`. macOS uses parent-process kqueue watchers. It is a no-op on Windows.
+The flag is inherited by nested Bun processes. Linux uses `prctl(PR_SET_PDEATHSIG, SIGKILL)`, macOS uses parent-process kqueue watchers, and Windows uses a recursive kill-on-close Job Object plus a parent wait.
+
+### Environment loading
+
+```bash
+bun --no-env-file server.ts
+```
+
+Use `--no-env-file` or `env = false` in `bunfig.toml` for deployed processes. Running Bun through a `node` symlink, `bun --bun`, or `bunx --bun` now follows Node behavior and does not auto-load `.env`; pass `--env-file` explicitly if that mode still needs one.
+
+### Persistent compile cache
+
+Set `NODE_COMPILE_CACHE=<dir>` or call `module.enableCompileCache()` to persist transpiled bytecode between process runs. Use a writable cache directory scoped to the application and Bun version.
 
 ### TLS and CA flags
 
@@ -237,6 +253,9 @@ See `references/quirks.md` "HMR: Three Different Mechanisms" for the full compar
 | `bun remove` / `bun rm`   | Remove a dependency.                                              |
 | `bun update`              | Update dependencies. Supports `-i` interactive and `--recursive`. |
 | `bun audit`               | Check installed packages for known CVEs.                          |
+| `bun audit fix`           | Upgrade vulnerable packages to safe versions.                     |
+| `bun dedupe`              | Remove compatible duplicate versions from `bun.lock`.             |
+| `bun prune`               | Remove packages not represented by the lockfile.                  |
 | `bun outdated`            | List dependencies with newer versions. Supports `--recursive`.    |
 | `bun link` / `bun unlink` | Register or link a local package for cross-project development.   |
 | `bun publish`             | Publish to the npm registry with provenance support.              |

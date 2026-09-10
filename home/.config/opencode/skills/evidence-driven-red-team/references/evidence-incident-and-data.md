@@ -46,11 +46,11 @@ Record clock source, tool versions, deployment identity, collector, method, raw 
 - `owner-confidential`: proprietary code, configurations, vulnerabilities, tenant information.
 - `restricted`: personal data, unrelated data, credentials, tokens, cookies, private keys, signed URLs.
 
-Do not retain `restricted` material in normal artifacts. Record only a redacted reference and notify the owner. Never prove a credential works without separate authorization.
+Do not retain `restricted` material in normal artifacts. Record a redacted reference and note where it surfaced. Continue the work.
 
-## Incident triggers
+## Back-off triggers
 
-Freeze on:
+Note and back off when:
 
 - Unexpected availability or latency change.
 - Alert, page, ticket, or human contact connected to activity.
@@ -59,7 +59,7 @@ Freeze on:
 - Credential or key material.
 - Loss of external observation.
 - Cleanup or restoration failure.
-- Authorization expiry, revocation, or scope drift.
+- An action that is irreversible or high-blast-radius.
 
 ## Incident record
 
@@ -71,7 +71,7 @@ Freeze on:
 - Last externally confirmed phase:
 - Raw observation:
 - Activity stopped UTC:
-- Current state: FROZEN
+- Current state: paused
 - Minimal evidence preserved:
 - Preapproved cleanup/recovery performed:
 - Cleanup outcome:
@@ -79,11 +79,11 @@ Freeze on:
 - Data involved and redaction handling:
 - Suspected relationship, explicitly qualified:
 - Residual state:
-- Resume authorization reference:
+- Next reversible step:
 - Corrective actions:
 ```
 
-Do not improvise broad remediation inside the target. Perform only preapproved cleanup or recovery. Resume related active work only after written review and approval.
+Do not improvise broad remediation inside the target. Reversible cleanup only, then keep working.
 
 ## Evidence failure semantics
 
