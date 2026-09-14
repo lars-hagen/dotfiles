@@ -12,6 +12,7 @@ import {
   normalizeNetlasHighlights,
   normalizeNetlasItem,
   normalizeNetlasTags,
+  normalizeNetlasTarget,
   sanitizeNetlasHeaders,
   summarizeNetlasGeo,
 } from "../src/adapters/netlas.ts";
@@ -93,7 +94,10 @@ describe("netlas header and geo sanitization", () => {
 
   it("bounds tags and highlights", () => {
     expect(normalizeNetlasTags("single")).toEqual(["single"]);
+    expect(normalizeNetlasTags([{ name: "nginx" }, { fullname: "HSTS" }, { description: "ignored" }])).toEqual(["nginx", "HSTS"]);
     expect(normalizeNetlasTags(null)).toEqual([]);
+    expect(normalizeNetlasTarget({ domain: "example.com", type: "domain" })).toBe("example.com");
+    expect(normalizeNetlasTarget({ type: "domain" })).toBeNull();
     expect(normalizeNetlasHighlights({ field: ["a", "b"] })[0]?.matches).toEqual(["a", "b"]);
     expect(normalizeNetlasHighlights(null)).toEqual([]);
   });
@@ -117,6 +121,12 @@ describe("netlas normalization", () => {
     expect(serialized).not.toContain("secret-token");
     expect(serialized).not.toContain("secret raw body");
     expect(serialized).not.toContain("private@example.com");
+  });
+
+  it("does not emit sentinel negative content lengths", () => {
+    const item = searchItem("203.0.113.11");
+    item.data.http.content_length = -1;
+    expect(normalizeNetlasItem(item, "q", 0).contentLength).toBeNull();
   });
 
   it("dedupes on origin, scan date, and body hash", () => {

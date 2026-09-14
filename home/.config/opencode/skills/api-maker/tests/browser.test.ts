@@ -4,21 +4,25 @@ import * as path from "node:path";
 import { mkdir, mkdtemp, readFile, rm, stat, writeFile } from "node:fs/promises";
 import {
   atomicWriteState,
+  browserProfileDir,
   containStorageState,
   decodeState,
   domainAllowed,
   expiredLoginError,
+  isBrowserProfileInitialized,
   isExpiredLoginError,
   listProfiles,
   normalUserAgent,
   originAllowed,
   sanitizeState,
+  seedPersistentContext,
+  selectReusablePage,
   validateProfile,
   validateStorageState,
   withBrowser,
 } from "../src/browser/runtime.ts";
 import { allowedExactOrigins, allowedOrigins, checkNavigation, classifyRequest, installGuard, isAllowedUrl, resolveAllowed, withDeadline } from "../src/browser/guard.ts";
-import { awaitManualLoginConfirmation, cookieDomainMatchesHost, headedLogin, importNativeAuth, targetAuthNamespace, toStorageCookies } from "../src/browser/auth.ts";
+import { awaitManualLoginConfirmation, cookieDomainMatchesHost, headedLogin, headedLoginCandidates, importNativeAuth, targetAuthNamespace, toStorageCookies } from "../src/browser/auth.ts";
 
 async function tmpHome(): Promise<{ home: string; cleanup: () => Promise<void> }> {
   const home = await mkdtemp(path.join(os.tmpdir(), "api-maker-test-"));
@@ -26,6 +30,15 @@ async function tmpHome(): Promise<{ home: string; cleanup: () => Promise<void> }
 }
 
 describe("profile validation and traversal", () => {
+  it("reuses the newest restored non-blank page", () => {
+    const blank = { url: () => "about:blank" };
+    const older = { url: () => "https://example.com/older" };
+    const newest = { url: () => "https://example.com/newest" };
+    expect(selectReusablePage([blank, older, newest])).toBe(newest);
+    expect(selectReusablePage([blank])).toBe(blank);
+    expect(selectReusablePage([])).toBeUndefined();
+  });
+
   it("rejects traversal and bad names", () => {
     expect(validateProfile("")).not.toBeNull();
     expect(validateProfile("../evil")).not.toBeNull();
@@ -68,6 +81,23 @@ describe("profile validation and traversal", () => {
     } finally {
       await t.cleanup();
     }
+  });
+});
+
+describe("persistent profile seeding", () => {
+  it("adds imported cookies and installs bounded local-storage seeding", async () => {
+    const calls: unknown[] = [];
+    await seedPersistentContext({
+      addCookies: async (cookies: unknown) => { calls.push(["cookies", cookies]); },
+      addInitScript: async (_script: unknown, arg: unknown) => { calls.push(["script", arg]); },
+    } as never, {
+      cookies: [{ name: "session", value: "secret", domain: ".example.com", path: "/", expires: -1, httpOnly: true, secure: true, sameSite: "Lax" }],
+      origins: [{ origin: "https://example.com", localStorage: [{ name: "token", value: "value" }] }],
+    });
+    expect(calls).toEqual([
+      ["cookies", [{ name: "session", value: "secret", domain: ".example.com", path: "/", expires: -1, httpOnly: true, secure: true, sameSite: "Lax" }]],
+      ["script", { origins: [{ origin: "https://example.com", localStorage: [{ name: "token", value: "value" }] }] }],
+    ]);
   });
 });
 
@@ -151,14 +181,16 @@ describe("cookie conversion", () => {
     const rows = [
       { name: "s", value: "v", domain: "Example.COM", path: "/", expires: 1700000000, httpOnly: true, secure: true, sameSite: "Strict" },
       { name: "t", value: "w", host: "sub.example.com" },
+      { name: "p", value: "z", domain: "example.com", hostOnly: false, partitionKey: "https://example.com" },
       { name: "", value: "x", domain: "example.com" },
       { name: "u", value: "y" },
       "nope",
     ];
     const out = toStorageCookies(rows);
-    expect(out).toHaveLength(2);
+    expect(out).toHaveLength(3);
     expect(out[0]).toMatchObject({ name: "s", domain: "Example.COM", sameSite: "Strict", httpOnly: true });
     expect(out[1]).toMatchObject({ name: "t", domain: "sub.example.com", path: "/", expires: -1, sameSite: "Lax" });
+    expect(out[2]).toMatchObject({ name: "p", domain: ".example.com", partitionKey: "https://example.com" });
   });
 
   it("native import filters to allowlist and writes state", async () => {
@@ -166,6 +198,9 @@ describe("cookie conversion", () => {
     const prev = process.env.HOME;
     process.env.HOME = t.home;
     try {
+      const staleProfile = path.join(t.home, ".config", "api-maker", "profiles", "demo", "alice", "browser-profile", "chrome");
+      await mkdir(staleProfile, { recursive: true });
+      await writeFile(path.join(staleProfile, "stale-cookie-db"), "stale");
       const res = await importNativeAuth(
         { adapter: "demo", profile: "alice", allowedDomains: ["app.example.com"], source: "brave" },
         {
@@ -192,6 +227,7 @@ describe("cookie conversion", () => {
       );
       expect(saved.cookies.map((c: { name: string }) => c.name)).toEqual(["parent", "exact"]);
       expect(JSON.stringify(saved)).not.toContain("evil.com");
+      await expect(stat(staleProfile)).rejects.toMatchObject({ code: "ENOENT" });
     } finally {
       if (prev === undefined) delete process.env.HOME;
       else process.env.HOME = prev;
@@ -221,6 +257,31 @@ describe("cookie conversion", () => {
           },
         },
       );
+    } finally {
+      if (prev === undefined) delete process.env.HOME;
+      else process.env.HOME = prev;
+      await t.cleanup();
+    }
+  });
+
+  it("rejects an incomplete native authentication import", async () => {
+    const t = await tmpHome();
+    const prev = process.env.HOME;
+    process.env.HOME = t.home;
+    try {
+      await expect(importNativeAuth(
+        {
+          adapter: "demo",
+          profile: "alice",
+          allowedDomains: ["example.com"],
+          validateNativeCookies: (cookieNames) => cookieNames.includes("session") ? [] : ["session"],
+        },
+        {
+          getCookies: async () => ({
+            cookies: [{ name: "theme", value: "dark", domain: "example.com", path: "/" }],
+          }),
+        },
+      )).rejects.toMatchObject({ name: "NativeAuthIncompleteError", exitCode: 4 });
     } finally {
       if (prev === undefined) delete process.env.HOME;
       else process.env.HOME = prev;
@@ -336,6 +397,95 @@ describe("exact-origin guard", () => {
     expect(
       (await classifyRequest(mk("wss://example.com/socket"), { hosts: ["example.com"] }, allowed)).decision,
     ).toBe("block");
+  });
+
+  it("adapter mode permits any http origin with a stable reason", async () => {
+    const allowed = allowedOrigins(["example.com"]);
+    const mk = (url: string, rtype = "document") => ({
+      url: () => url,
+      method: () => "GET",
+      resourceType: () => rtype,
+      headerValue: async () => null,
+    });
+    const opts = { mode: "adapter" as const, allowWebSocket: true };
+    expect(await classifyRequest(mk("https://third-party-cdn.example.net/lib.js"), opts, allowed)).toEqual({
+      decision: "allow",
+      reason: "adapter-http-origin",
+    });
+    expect(await classifyRequest(mk("wss://sockets.example.net/feed"), opts, allowed)).toEqual({
+      decision: "allow",
+      reason: "adapter-websocket-origin",
+    });
+    expect((await classifyRequest(mk("data:text/plain,hi"), opts, allowed)).reason).toBe("unsupported-scheme:data");
+    expect((await classifyRequest(mk("file:///etc/passwd"), opts, allowed)).reason).toBe("unsupported-scheme:file");
+  });
+
+  it("adapter mode keeps SSE and WebSocket opt-ins", async () => {
+    const allowed = allowedOrigins(["example.com"]);
+    const mk = (url: string, rtype = "document", accept: string | null = null) => ({
+      url: () => url,
+      method: () => "GET",
+      resourceType: () => rtype,
+      headerValue: async () => accept,
+    });
+    const opts = { mode: "adapter" as const, allowWebSocket: true };
+    expect(
+      (await classifyRequest(mk("https://third-party.example.net/stream", "eventsource"), opts, allowed)).reason,
+    ).toBe("sse-disabled");
+    expect(
+      (
+        await classifyRequest(
+          mk("https://third-party.example.net/stream", "fetch", "text/event-stream"),
+          opts,
+          allowed,
+        )
+      ).reason,
+    ).toBe("sse-disabled");
+    expect(
+      (await classifyRequest(mk("https://third-party.example.net/ok"), { ...opts, allowEventStream: true }, allowed))
+        .reason,
+    ).toBe("adapter-http-origin");
+    expect(
+      (await classifyRequest(mk("wss://sockets.example.net/feed"), { mode: "adapter" as const }, allowed)).reason,
+    ).toBe("websocket-disabled");
+  });
+
+  it("adapter mode routes allow cross-origin traffic and record evidence", async () => {
+    const seen: string[] = [];
+    let wsHandler: ((ws: never) => Promise<void>) | null = null;
+    const target = {
+      async route(_p: string, h: (r: never) => void | Promise<void>) {
+        const mk = (url: string) => ({
+          request: () => ({
+            url: () => url,
+            method: () => "GET",
+            resourceType: () => "document",
+            headerValue: async () => null,
+          }),
+          abort: async () => void seen.push(`abort:${url}`),
+          continue: async () => void seen.push(`allow:${url}`),
+        });
+        await h(mk("https://example.com/ok") as never);
+        await h(mk("https://third-party-cdn.example.net/lib.js") as never);
+      },
+      async routeWebSocket(_p: string, h: (ws: never) => void | Promise<void>) {
+        wsHandler = async (ws) => { await h(ws); };
+      },
+    };
+    const guard = await installGuard(target, { mode: "adapter", allowWebSocket: true, maxRequests: 10 });
+    expect(seen).toEqual(["allow:https://example.com/ok", "allow:https://third-party-cdn.example.net/lib.js"]);
+    expect(guard.evidence.map((e) => e.reason)).toEqual(["adapter-http-origin", "adapter-http-origin"]);
+    expect(wsHandler).not.toBeNull();
+    const wsSeen: string[] = [];
+    await (wsHandler as unknown as (ws: never) => Promise<void>)(
+      {
+        url: () => "wss://sockets.example.net/feed",
+        close: async () => void wsSeen.push("close"),
+        connectToServer: async () => void wsSeen.push("connect"),
+      } as never,
+    );
+    expect(wsSeen).toEqual(["connect"]);
+    await guard.cleanup();
   });
 
   it("routeWebSocket blocks outside-origin sockets before connection", async () => {
@@ -732,6 +882,16 @@ describe("headed login confirmation", () => {
     }
   });
 
+  it("ignores stale restored tabs when selecting headed login candidates", () => {
+    const stale = { id: "stale-dashboard" };
+    const login = { id: "login-page" };
+    const popup = { id: "oauth-popup" };
+    const restored = new Set([stale]);
+    expect(headedLoginCandidates([stale, login], restored, login)).toEqual([login]);
+    expect(headedLoginCandidates([stale, login, popup], restored, login)).toEqual([login, popup]);
+    expect(headedLoginCandidates([stale], restored, login)).toEqual([login]);
+  });
+
   it("sanitizes state returned by headed login before saving", async () => {
     const t = await tmpHome();
     const prev = process.env.HOME;
@@ -753,6 +913,160 @@ describe("headed login confirmation", () => {
       ), "utf8"));
       expect(saved.cookies.map((item: { name: string }) => item.name)).toEqual(["parent"]);
       expect(saved.origins.map((item: { origin: string }) => item.origin)).toEqual(["https://app.example.com"]);
+    } finally {
+      if (prev === undefined) delete process.env.HOME;
+      else process.env.HOME = prev;
+      await t.cleanup();
+    }
+  });
+});
+
+describe("browser-specific profile paths", () => {
+  it("resolves isolated browser subdirectories with a chrome default", () => {
+    expect(browserProfileDir("/tmp/p")).toBe(path.join("/tmp/p", "browser-profile", "chrome"));
+    expect(browserProfileDir("/tmp/p", "chrome")).toBe(path.join("/tmp/p", "browser-profile", "chrome"));
+    expect(browserProfileDir("/tmp/p", "brave")).toBe(path.join("/tmp/p", "browser-profile", "brave"));
+    expect(browserProfileDir("/tmp/p", "msedge")).toBe(path.join("/tmp/p", "browser-profile", "msedge"));
+  });
+
+  it("detects initialized browser profiles by directory contents", async () => {
+    const t = await tmpHome();
+    try {
+      const empty = path.join(t.home, "empty");
+      await mkdir(empty, { recursive: true });
+      expect(await isBrowserProfileInitialized(empty)).toBe(false);
+      expect(await isBrowserProfileInitialized(path.join(t.home, "missing"))).toBe(false);
+      const ready = path.join(t.home, "ready");
+      await mkdir(ready, { recursive: true });
+      await writeFile(path.join(ready, "Preferences"), "{}");
+      expect(await isBrowserProfileInitialized(ready)).toBe(true);
+    } finally {
+      await t.cleanup();
+    }
+  });
+
+  it("seeds from auth-state.json on first run and shares browser selection", async () => {
+    const t = await tmpHome();
+    const prev = process.env.HOME;
+    process.env.HOME = t.home;
+    try {
+      const dir = path.join(t.home, ".config", "api-maker", "profiles", "demo", "alice");
+      await mkdir(dir, { recursive: true });
+      await atomicWriteState(path.join(dir, "auth-state.json"), {
+        cookies: [{ name: "s", value: "v", domain: "app.example.com", path: "/", expires: -1, httpOnly: false, secure: false, sameSite: "Lax" as const }],
+        origins: [],
+      });
+      let seen: { profileDir?: string; browser?: string; storageState?: unknown; allowServiceWorkers?: boolean } = {};
+      await withBrowser(
+        { adapter: "demo", profile: "alice", browser: "brave", timeoutMs: 1000 },
+        async () => "done",
+        {
+          launcher: async (options) => {
+            seen = { profileDir: options.profileDir, browser: options.browser, storageState: options.storageState, allowServiceWorkers: options.allowServiceWorkers };
+            return {
+              context: { storageState: async () => ({ cookies: [], origins: [] }) } as never,
+              page: {} as never,
+              close: async () => undefined,
+            };
+          },
+        },
+      );
+      expect(seen.browser).toBe("brave");
+      expect(seen.profileDir).toBe(dir);
+      expect(browserProfileDir(String(seen.profileDir), "brave")).toBe(path.join(dir, "browser-profile", "brave"));
+      expect(seen.storageState).toMatchObject({ cookies: [{ name: "s" }] });
+    } finally {
+      if (prev === undefined) delete process.env.HOME;
+      else process.env.HOME = prev;
+      await t.cleanup();
+    }
+  });
+
+  it("treats an initialized browser profile as authoritative without storageState", async () => {
+    const t = await tmpHome();
+    const prev = process.env.HOME;
+    process.env.HOME = t.home;
+    try {
+      const dir = path.join(t.home, ".config", "api-maker", "profiles", "demo", "alice");
+      await mkdir(path.join(dir, "browser-profile", "chrome"), { recursive: true });
+      await writeFile(path.join(dir, "browser-profile", "chrome", "Preferences"), "{}");
+      await atomicWriteState(path.join(dir, "auth-state.json"), {
+        cookies: [{ name: "stale", value: "v", domain: "app.example.com", path: "/", expires: -1, httpOnly: false, secure: false, sameSite: "Lax" as const }],
+        origins: [],
+      });
+      let seen: unknown;
+      await withBrowser(
+        { adapter: "demo", profile: "alice", browser: "chrome", timeoutMs: 1000 },
+        async () => "done",
+        {
+          launcher: async (options) => {
+            seen = options.storageState;
+            return {
+              context: { storageState: async () => ({ cookies: [], origins: [] }) } as never,
+              page: {} as never,
+              close: async () => undefined,
+            };
+          },
+        },
+      );
+      expect(seen).toBeUndefined();
+    } finally {
+      if (prev === undefined) delete process.env.HOME;
+      else process.env.HOME = prev;
+      await t.cleanup();
+    }
+  });
+
+  it("forwards the service-worker policy while keeping the blocked default", async () => {
+    const t = await tmpHome();
+    const prev = process.env.HOME;
+    process.env.HOME = t.home;
+    try {
+      const seen: unknown[] = [];
+      const run = (allowServiceWorkers?: boolean): Promise<string> => withBrowser(
+        { adapter: "demo", profile: "alice", timeoutMs: 1000, ...(allowServiceWorkers === undefined ? {} : { allowServiceWorkers }) },
+        async () => "done",
+        {
+          launcher: async (options) => {
+            seen.push(options.allowServiceWorkers);
+            return {
+              context: { storageState: async () => ({ cookies: [], origins: [] }) } as never,
+              page: {} as never,
+              close: async () => undefined,
+            };
+          },
+        },
+      );
+      await run(true);
+      await run();
+      expect(seen).toEqual([true, undefined]);
+    } finally {
+      if (prev === undefined) delete process.env.HOME;
+      else process.env.HOME = prev;
+      await t.cleanup();
+    }
+  });
+
+  it("headed login shares the browser-specific helper and selected browser", async () => {
+    const t = await tmpHome();
+    const prev = process.env.HOME;
+    process.env.HOME = t.home;
+    try {
+      const seen: Array<{ profileDir: string; browser?: string }> = [];
+      await headedLogin(
+        { adapter: "demo", profile: "alice", loginUrl: "https://example.com/login", allowedDomains: ["example.com"], browser: "msedge", isAuthenticated: async () => true },
+        {
+          launch: async (opts) => {
+            seen.push({ profileDir: opts.profileDir, browser: opts.browser });
+            return null;
+          },
+        },
+      );
+      expect(seen).toHaveLength(1);
+      expect(seen[0]?.browser).toBe("msedge");
+      expect(browserProfileDir(String(seen[0]?.profileDir), "msedge")).toBe(
+        path.join(String(seen[0]?.profileDir), "browser-profile", "msedge"),
+      );
     } finally {
       if (prev === undefined) delete process.env.HOME;
       else process.env.HOME = prev;

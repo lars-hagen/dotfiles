@@ -5,6 +5,7 @@ import {
   leakixDedupeKey,
   leakixErrorForStatus,
   leakixSearchPath,
+  isLeakixAuthenticated,
   normalizeLeakixEvent,
   parseLimitedForMs,
   throwLeakixContract,
@@ -65,6 +66,18 @@ describe("leakix adapter definition", () => {
       expect(action?.browser).toBe("required");
     }
     expect(leakixAdapter.actions.account?.description).toMatch(/active probe/i);
+  });
+});
+
+describe("leakix authentication detection", () => {
+  it("accepts an authenticated account page and rejects the public landing page", async () => {
+    const page = (url: string, body: string) => ({
+      url: () => url,
+      locator: () => ({ innerText: async () => body }),
+    }) as never;
+    expect(await isLeakixAuthenticated(page("https://leakix.net/", "Search Account Log out"))).toBe(true);
+    expect(await isLeakixAuthenticated(page("https://leakix.net/", "Search Login/Register"))).toBe(false);
+    expect(await isLeakixAuthenticated(page("https://example.com/", "Account Log out"))).toBe(false);
   });
 });
 

@@ -1,0 +1,149 @@
+#!/usr/bin/env python3
+"""Search the web via Exa (standard library only, anonymous tier works)."""
+
+from __future__ import annotations
+
+import argparse
+import json
+import os
+import sys
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+
+from _args import CATEGORIES, iso_date
+from _client import ExaError, call_tool, escape_metadata, scrub
+from _render import normalize_results, render_records
+
+MIN_RESULTS = 1
+MAX_RESULTS = 50
+DEFAULT_RESULTS = 10
+ADVANCED_TEXT_CHARACTERS = 300
+ADVANCED_HIGHLIGHT_CHARACTERS = 800
+
+
+def parse_args() -> argparse.Namespace:
+    parser = argparse.ArgumentParser(
+        description="Search the web via Exa. QUERY is a description of the ideal page, not keyword fragments.",
+        usage="%(prog)s [--num-results N] QUERY...",
+    )
+    parser.add_argument("--num-results", type=int, default=DEFAULT_RESULTS)
+    parser.add_argument("--type", choices=("auto", "fast", "instant"), default="fast")
+    parser.add_argument("--category", choices=CATEGORIES)
+    parser.add_argument("--include-domain", action="append", metavar="DOMAIN")
+    parser.add_argument("--exclude-domain", action="append", metavar="DOMAIN")
+    parser.add_argument("--include-text", action="append", metavar="TEXT")
+    parser.add_argument("--exclude-text", action="append", metavar="TEXT")
+    parser.add_argument("--additional-query", action="append", metavar="QUERY")
+    parser.add_argument("--start-published", type=iso_date, metavar="YYYY-MM-DD")
+    parser.add_argument("--end-published", type=iso_date, metavar="YYYY-MM-DD")
+    parser.add_argument("--max-age-hours", type=int, metavar="HOURS")
+    parser.add_argument("--live-crawl-timeout", type=int, metavar="MILLISECONDS")
+    parser.add_argument("--subpages", type=int, metavar="N")
+    parser.add_argument("--subpage-target", action="append", metavar="TERM")
+    parser.add_argument("--text-max-characters", type=int, metavar="N")
+    parser.add_argument("--highlights-max-characters", type=int, metavar="N")
+    parser.add_argument("--json", action="store_true", help="emit deterministic compact JSON")
+    parser.add_argument("query", nargs="+")
+    args = parser.parse_args()
+    if not MIN_RESULTS <= args.num_results <= MAX_RESULTS:
+        parser.error(f"--num-results must be between {MIN_RESULTS} and {MAX_RESULTS}")
+    if args.start_published and args.end_published:
+        if args.start_published > args.end_published:
+            parser.error("--start-published must not be after --end-published")
+    if args.max_age_hours is not None and not -1 <= args.max_age_hours <= 720:
+        parser.error("--max-age-hours must be between -1 and 720")
+    if args.live_crawl_timeout is not None and not 1 <= args.live_crawl_timeout <= 90_000:
+        parser.error("--live-crawl-timeout must be between 1 and 90000 milliseconds")
+    if args.subpages is not None and not 1 <= args.subpages <= 10:
+        parser.error("--subpages must be between 1 and 10")
+    if args.subpage_target and args.subpages is None:
+        parser.error("--subpage-target requires --subpages")
+    for option in ("text_max_characters", "highlights_max_characters"):
+        value = getattr(args, option)
+        if value is not None and not 1 <= value <= 10_000:
+            parser.error(f"--{option.replace('_', '-')} must be between 1 and 10000")
+    for option in (
+        "include_domain",
+        "exclude_domain",
+        "include_text",
+        "exclude_text",
+        "additional_query",
+        "subpage_target",
+    ):
+        values = getattr(args, option)
+        if values and any(not value.strip() for value in values):
+            parser.error(f"--{option.replace('_', '-')} must not be empty")
+        if values:
+            setattr(args, option, [value.strip() for value in values])
+    if args.subpage_target and any(len(value) > 100 for value in args.subpage_target):
+        parser.error("each --subpage-target must be at most 100 characters")
+    if args.category in ("company", "people") and (
+        args.start_published or args.end_published or args.exclude_domain
+    ):
+        parser.error(
+            "company and people categories do not support publication dates or --exclude-domain"
+        )
+    return args
+
+
+def advanced_arguments(args: argparse.Namespace, query: str) -> dict:
+    arguments = {
+        "query": query,
+        "numResults": args.num_results,
+        "textMaxCharacters": args.text_max_characters or ADVANCED_TEXT_CHARACTERS,
+        "enableHighlights": True,
+        "highlightsMaxCharacters": (
+            args.highlights_max_characters or ADVANCED_HIGHLIGHT_CHARACTERS
+        ),
+    }
+    optional = {
+        "type": args.type,
+        "category": args.category.replace("-", " ") if args.category else None,
+        "includeDomains": args.include_domain,
+        "excludeDomains": args.exclude_domain,
+        "includeText": args.include_text,
+        "excludeText": args.exclude_text,
+        "additionalQueries": args.additional_query,
+        "startPublishedDate": args.start_published,
+        "endPublishedDate": args.end_published,
+        "maxAgeHours": args.max_age_hours,
+        "livecrawlTimeout": args.live_crawl_timeout,
+        "subpages": args.subpages,
+        "subpageTarget": args.subpage_target,
+    }
+    arguments.update({key: value for key, value in optional.items() if value is not None})
+    return arguments
+
+
+def main() -> int:
+    args = parse_args()
+    query = " ".join(args.query).strip()
+    if not query:
+        print("search: QUERY must not be empty", file=sys.stderr)
+        return 2
+    arguments = advanced_arguments(args, query)
+    try:
+        records = normalize_results(
+            call_tool("web_search_advanced_exa", arguments),
+            "search",
+            max(
+                args.highlights_max_characters or ADVANCED_HIGHLIGHT_CHARACTERS,
+                args.text_max_characters or ADVANCED_TEXT_CHARACTERS,
+            ),
+        )
+    except ExaError as error:
+        print(escape_metadata(scrub(str(error))), file=sys.stderr)
+        return 1
+    if args.json:
+        print(json.dumps(
+            {"provider": "exa", "operation": "search", "results": records},
+            ensure_ascii=False,
+            separators=(",", ":"),
+        ))
+    else:
+        print(render_records(records))
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

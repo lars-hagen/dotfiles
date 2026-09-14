@@ -43,7 +43,7 @@ Common release flags:
 
 - `--minify` reduces bundle size.
 - `--sourcemap` emits source maps for debugging crash reports.
-- `--bytecode` precompiles JavaScriptCore bytecode to reduce startup parsing cost.
+- `--bytecode` precompiles JavaScriptCore bytecode to reduce startup parsing cost. 1.4.1: `--bytecode-depth=N` caps AOT-compiled nesting, cross-compile `--bytecode` works for every platform combo with byte-identical output per input, text imports embed once pre-encoded, and compiled executables ignore `NODE_COMPILE_CACHE`.
 
 Example:
 
@@ -88,7 +88,7 @@ console.log(Bun.embeddedFiles);
 
 This is useful for shipping templates, certificates, SQL files, migrations, or static config without extra deployment steps.
 
-In 1.4, `--asset <file-or-directory>` embeds assets while preserving paths under `/$bunfs/`. `Bun.isStandaloneExecutable` reports whether code is running inside a compiled executable.
+In 1.4, `--asset <file-or-directory>` embeds assets while preserving paths under `/$bunfs/`. In 1.4.1 text imports embed once pre-encoded: a 3 MB ASCII import adds ~3 MB to the binary and ~1 MB heap (was 6 MB / 12.6 MB with `--bytecode`). `Bun.isStandaloneExecutable` reports whether code is running inside a compiled executable.
 
 ### Bundle diagnostics and React compiler
 
@@ -368,6 +368,20 @@ Bun can also serve static assets alongside an API via `static` routes when neede
 ### TLS support
 
 `Bun.serve()` supports TLS configuration directly, so small HTTPS services can run without an extra Node package.
+
+### HTTP/2 with `Bun.serve()` (stable in 1.4.1)
+
+`http2: true` serves HTTP/1.1 and HTTP/2 on the same port with the same routes and fetch handler (`req.url` / `req.body` identical). TLS negotiates via ALPN; cleartext clients sending the HTTP/2 preface get HTTP/2. `http1: false` refuses HTTP/1.x. No WebSocket or trailers over HTTP/2 yet.
+
+```ts
+Bun.serve({
+  tls: { cert, key },
+  http2: true,
+  fetch() {
+    return new Response("ok");
+  },
+});
+```
 
 ### Experimental HTTP/3 with `Bun.serve()`
 

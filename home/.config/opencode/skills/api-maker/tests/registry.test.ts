@@ -21,7 +21,6 @@ function good(id = "demo"): AdapterDefinition {
     auth: {
       loginUrl: "https://example.com/login",
       domains: ["example.com"],
-      browserOrigins: ["https://example.com"],
     },
     actions: {
       search: {
@@ -71,35 +70,15 @@ describe("registry validation", () => {
     expect(
       validateAdapter({ ...good(), auth: { loginUrl: "https://example.com/login", domains: ["evil.com"] } }).length,
     ).toBeGreaterThan(0);
-    expect(
-      validateAdapter({
-        ...good(),
-        auth: { loginUrl: "https://example.com/login", domains: ["example.com"], browserOrigins: ["https://evil.com"] },
-      }).length,
-    ).toBeGreaterThan(0);
   });
 
-  it("requires canonical exact origins covered by hosts for browser actions", () => {
-    for (const browserOrigins of [
-      ["https://Example.com"],
-      ["https://example.com:443"],
-      ["https://example.com/path"],
-      ["https://user@example.com"],
-      ["ftp://example.com"],
-    ]) {
-      expect(validateAdapter({ ...good(), auth: { ...good().auth!, browserOrigins } }).length).toBeGreaterThan(0);
-    }
+  it("requires auth for browser actions without origin allowlists", () => {
     const noAuth = good();
     delete noAuth.auth;
-    expect(validateAdapter(noAuth).length).toBeGreaterThan(0);
-  });
-
-  it("requires the headed login origin in the exact browser origins", () => {
-    const adapter = good();
-    adapter.auth = { ...adapter.auth!, loginUrl: "https://login.example.com/auth" };
-    expect(validateAdapter(adapter)).toContain(
-      "auth.loginUrl origin https://login.example.com must appear exactly in auth.browserOrigins",
-    );
+    expect(validateAdapter(noAuth)).toContain("browser-required actions require auth");
+    const badLogin = good();
+    badLogin.auth = { loginUrl: "not a url", domains: ["example.com"] };
+    expect(validateAdapter(badLogin).length).toBeGreaterThan(0);
   });
 
   it("requires action risk, descriptions, and argument metadata", () => {

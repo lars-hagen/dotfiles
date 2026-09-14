@@ -2,7 +2,7 @@
 
 import { defineCommand, renderUsage, runCommand, type ArgDef, type ArgsDef, type CommandContext, type CommandDef, type StringArgDef } from "citty";
 import { createConsola } from "consola";
-import { readFile, rm, stat, writeFile } from "node:fs/promises";
+import { chmod, readFile, rm, stat, writeFile } from "node:fs/promises";
 import { homedir } from "node:os";
 import { join, resolve, sep } from "node:path";
 import { adapters as defaultAdapters } from "./adapters/index.ts";
@@ -10,7 +10,7 @@ import { describe, stableStringify } from "./adapters/registry.ts";
 import { importNativeAuth, headedLogin, targetAuthNamespace, type HeadedBrowser } from "./browser/auth.ts";
 import { capturePage } from "./browser/capture.ts";
 import { installGuard } from "./browser/guard.ts";
-import { isExpiredLoginError, listProfiles, stateFile, validateProfile, withBrowser } from "./browser/runtime.ts";
+import { ensureDirMode, isExpiredLoginError, listProfiles, profileDir, stateFile, validateProfile, withBrowser, type BrowserName } from "./browser/runtime.ts";
 import { ApiMakerError } from "./core/error.ts";
 import { atomicWriteJson } from "./core/json.ts";
 import { chooseRunPath, RunState, type SelectedOrigin } from "./core/run-state.ts";
@@ -165,7 +165,78 @@ function resolveRunOutput(runDir: string, output: string | undefined): string {
 }
 
 interface AdapterExecutionDependencies {
-  withBrowser: typeof withBrowser; installGuard: typeof installGuard; progress?: CliDependencies["progress"];
+  withBrowser: typeof withBrowser; installGuard: typeof installGuard; headedLogin: typeof headedLogin;
+  progress?: CliDependencies["progress"];
+}
+
+export function isInteractiveBrowserAuthError(error: unknown): boolean {
+  const name = error instanceof Error ? error.name : "";
+  const message = error instanceof Error ? error.message : String(error ?? "");
+  return /(?:AuthError|ExpiredLoginError|CloudflareError)$/i.test(name)
+    || /(?:cloudflare|security verification|challenge|unauthenticated|login required|run headed login again)/i.test(message);
+}
+
+async function captureBrowserTrace(
+  dir: string,
+  browserContext: Parameters<typeof installGuard>[0] & {
+    pages: () => Array<{
+      url: () => string;
+      title: () => Promise<string>;
+      evaluate: (expression: string) => Promise<unknown>;
+      screenshot: (options: { path: string; fullPage: boolean }) => Promise<unknown>;
+      frames: () => Array<{ name: () => string; url: () => string }>;
+    }>;
+    tracing: { stop: (options: { path: string }) => Promise<void> };
+  },
+  guard: { stats: { allowed: number; blocked: number }; evidence: unknown[] },
+  actionError: unknown,
+): Promise<void> {
+  const artifactErrors: string[] = [];
+  const pages = browserContext.pages();
+  const page = [...pages].reverse().find((candidate) => candidate.url() !== "about:blank") ?? pages.at(-1);
+  const screenshotPath = join(dir, "page.png");
+  const tracePath = join(dir, "trace.zip");
+  let pageState: unknown = null;
+  if (page) {
+    try {
+      await page.screenshot({ path: screenshotPath, fullPage: false });
+      await chmod(screenshotPath, 0o600);
+    } catch (error) {
+      artifactErrors.push(`screenshot: ${error instanceof Error ? error.message : String(error)}`);
+    }
+    try {
+      pageState = await page.evaluate(`(() => ({
+        readyState: document.readyState,
+        contentType: document.contentType,
+        userAgent: navigator.userAgent,
+        bodyText: (document.body?.innerText || "").slice(0, 50000),
+        html: (document.documentElement?.outerHTML || "").slice(0, 200000)
+      }))()`);
+    } catch (error) {
+      artifactErrors.push(`page-state: ${error instanceof Error ? error.message : String(error)}`);
+    }
+  }
+  try {
+    await browserContext.tracing.stop({ path: tracePath });
+    await chmod(tracePath, 0o600);
+  } catch (error) {
+    artifactErrors.push(`trace: ${error instanceof Error ? error.message : String(error)}`);
+  }
+  const metadata = {
+    capturedAt: new Date().toISOString(),
+    error: actionError instanceof Error ? { name: actionError.name, message: actionError.message } : actionError ?? null,
+    page: page ? {
+      url: page.url(),
+      title: await page.title().catch(() => ""),
+      frames: page.frames().map((frame) => ({ name: frame.name(), url: frame.url() })),
+      state: pageState,
+    } : null,
+    requests: { stats: guard.stats, evidence: guard.evidence },
+    artifactErrors,
+  };
+  const metadataPath = join(dir, "page.json");
+  await writeFile(metadataPath, `${stableStringify(metadata)}\n`, { mode: 0o600 });
+  await chmod(metadataPath, 0o600);
 }
 
 async function executeAdapterAction(
@@ -188,31 +259,108 @@ async function executeAdapterAction(
     "ApprovalRequiredError", `${adapter.id} ${actionName} has ${action.risk} risk; rerun with --approve`, 64,
   );
   const input = actionArgs(adapter, actionName, params);
-  const emit = (event: string, fields?: Record<string, Json>): void => deps.progress?.(event, fields);
+  const browserRaw = arg(params, "browser", "optional");
+  if (browserRaw !== undefined && browserRaw !== "chrome" && browserRaw !== "brave" && browserRaw !== "msedge") {
+    inputError("--browser must be chrome, brave, or msedge");
+  }
+  const browser = browserRaw as BrowserName | undefined;
+  const trace = arg(params, "trace", "bool");
+  const headed = arg(params, "headed", "bool");
+  const timelineStartedAt = Date.now();
+  const emit = (event: string, fields?: Record<string, Json>): void => deps.progress?.(event, {
+    elapsedMs: Date.now() - timelineStartedAt,
+    ...fields,
+  });
   const baseContext = { profile, signal, emit };
+  let browserLaunched = false;
   try {
     if ((action.browser ?? "none") !== "required") return await action.run(input, baseContext);
     const auth = requireAuth(adapter);
-    return await deps.withBrowser(
-      { adapter: adapter.id, profile, signal, allowedDomains: auth.domains },
+    const runBrowserAction = async (headless: boolean): Promise<Json> => {
+      emit("browser_launch_started", { adapter: adapter.id, action: actionName, browser: browser ?? "chrome", headed: !headless });
+      return deps.withBrowser(
+      { adapter: adapter.id, profile, signal, allowedDomains: auth.domains, browser, headless, allowServiceWorkers: action.allowServiceWorkers ?? false },
       async ({ context: browserContext, page }) => {
+        browserLaunched = true;
+        emit("browser_launch_completed");
+        const traceDir = trace
+          ? join(profileDir(adapter.id, profile), "diagnostics", `${new Date().toISOString().replace(/[:.]/g, "-")}-${process.pid}`)
+          : null;
+        if (traceDir) {
+          await ensureDirMode(traceDir);
+          await browserContext.tracing.start({ screenshots: true, snapshots: true, sources: false });
+          emit("browser_trace_started", { path: traceDir });
+        }
         const guard = await deps.installGuard(
           browserContext as unknown as Parameters<typeof installGuard>[0],
           {
-            origins: auth.browserOrigins,
+            mode: "adapter",
             allowWebSocket: action.allowWebSocket ?? false,
             allowEventStream: action.allowEventStream ?? false,
             maxRequests: action.maxRequests,
           },
         );
+        emit("browser_guard_installed", { maxRequests: action.maxRequests ?? 200 });
+        let actionError: unknown = null;
         try {
-          return await action.run(input, { ...baseContext, page, browserContext });
+          emit("adapter_action_started", { adapter: adapter.id, action: actionName });
+          const result = await action.run(input, { ...baseContext, headless, page, browserContext });
+          emit("adapter_action_completed", { adapter: adapter.id, action: actionName, outcome: "success" });
+          return result;
+        } catch (error) {
+          actionError = error;
+          emit("adapter_action_completed", {
+            adapter: adapter.id,
+            action: actionName,
+            outcome: "error",
+            error: error instanceof Error ? error.message : String(error),
+          });
+          throw error;
         } finally {
+          if (traceDir) {
+            try {
+              emit("browser_trace_capture_started", { path: traceDir });
+              await captureBrowserTrace(traceDir, browserContext as never, guard, actionError);
+              emit("browser_trace", { path: traceDir });
+              if (actionError instanceof Error) actionError.message += `; browser diagnostics: ${traceDir}`;
+            } catch (error) {
+              if (actionError instanceof Error) {
+                actionError.message += `; browser diagnostics failed: ${error instanceof Error ? error.message : String(error)}`;
+              } else {
+                throw error;
+              }
+            }
+          }
           await guard.cleanup();
+          emit("browser_guard_cleaned");
         }
       },
-    );
+      );
+    };
+    if (headed) return await runBrowserAction(false);
+    try {
+      return await runBrowserAction(true);
+    } catch (error) {
+      if (!auth.isAuthenticated || !isInteractiveBrowserAuthError(error)) throw error;
+      emit("browser_headed_recovery_started", { adapter: adapter.id, action: actionName, browser: browser ?? "chrome" });
+      await deps.headedLogin({
+        adapter: adapter.id,
+        profile,
+        loginUrl: auth.loginUrl,
+        allowedDomains: [...new Set([...auth.domains, ...adapter.hosts])],
+        browser: browser as HeadedBrowser | undefined,
+        timeoutMs: 300_000,
+        signal,
+        isAuthenticated: auth.isAuthenticated,
+      });
+      emit("browser_headed_recovery_completed", { adapter: adapter.id, action: actionName, browser: browser ?? "chrome" });
+      emit("browser_headless_retry_started", { adapter: adapter.id, action: actionName, browser: browser ?? "chrome" });
+      return await runBrowserAction(true);
+    }
   } catch (error) {
+    if ((action.browser ?? "none") === "required" && !browserLaunched) {
+      emit("browser_launch_failed", { error: error instanceof Error ? error.message : String(error) });
+    }
     if (isExpiredLoginError(error)) throw new ApiMakerError(
       "ExpiredLoginError", `authentication for ${adapter.id}/${profile} has expired; run: api-maker auth login ${adapter.id} --profile ${profile}`, 4,
     );
@@ -233,6 +381,11 @@ function adapterCommands(
       const args: ArgsDef = {
         ...cittyArgs(action.args),
         ...profileArg,
+        ...((action.browser ?? "none") === "required" ? {
+          browser: { type: "string", description: "Browser channel: chrome, brave, or msedge", default: "chrome" } as ArgDef,
+          headed: { type: "boolean", description: "Run the browser visibly", default: false } as ArgDef,
+          trace: { type: "boolean", description: "Save a Playwright trace, page dump, and screenshot", default: false } as ArgDef,
+        } : {}),
         approve: { type: "boolean", description: "Explicitly approve write or destructive risk", default: false },
       };
       return [actionName, leaf(sink, { name: actionName, description: action.description }, args, async (context) => {
@@ -478,6 +631,7 @@ function runCommands(
 
 interface AuthSelection {
   adapter: string; profile: string; allowedDomains: string[]; loginUrl: string; result: Record<string, Json>;
+  validateNativeCookies?: NonNullable<AdapterDefinition["auth"]>["validateNativeCookies"];
   isAuthenticated?: NonNullable<AdapterDefinition["auth"]>["isAuthenticated"];
 }
 type AuthDependencies = {
@@ -507,6 +661,7 @@ function authCommands(
       if (source) {
         const result = await dependencies.importAuth({
           adapter: selected.adapter, profile: selected.profile, allowedDomains: selected.allowedDomains,
+          validateNativeCookies: selected.validateNativeCookies,
           source, sourceProfile: arg(parsed, "source-profile", "optional"),
         });
         return { ...selected.result, method: "native", source, ...result };
@@ -607,6 +762,7 @@ function buildCli(dependencies: CliDependencies, sink: ResultSink, signal: Abort
   const browserDeps = {
     withBrowser: dependencies.withBrowser ?? withBrowser,
     installGuard: dependencies.installGuard ?? installGuard,
+    headedLogin: dependencies.headedLogin ?? headedLogin,
     progress: dependencies.progress,
   };
   const importAuth = dependencies.importNativeAuth ?? importNativeAuth;
@@ -654,6 +810,7 @@ function buildCli(dependencies: CliDependencies, sink: ResultSink, signal: Abort
     const allowedDomains = [...new Set([...auth.domains, ...adapter.hosts])];
     return {
       adapter: adapter.id, profile, allowedDomains, loginUrl: auth.loginUrl,
+      validateNativeCookies: auth.validateNativeCookies,
       isAuthenticated: auth.isAuthenticated, result: { adapter: adapter.id, profile },
     };
   }, authDeps);

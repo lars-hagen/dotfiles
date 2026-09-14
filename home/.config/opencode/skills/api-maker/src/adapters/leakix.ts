@@ -179,6 +179,20 @@ export function leakixSearchPath(scope: LeakixScope, query: string, pageNum: num
   return `/search?scope=${scope}&q=${encodeURIComponent(query)}&page=${pageNum}`;
 }
 
+export async function isLeakixAuthenticated(page: Page): Promise<boolean> {
+  let url: URL;
+  try {
+    url = new URL(page.url());
+  } catch {
+    return false;
+  }
+  if (url.origin.toLowerCase() !== LEAKIX_ORIGIN) return false;
+  if (/^\/auth\/(?:login|register)(?:\/|$)/i.test(url.pathname)) return false;
+  const body = await page.locator("body").innerText().catch(() => "");
+  if (/Login\s*\/\s*Register/i.test(body)) return false;
+  return /\b(?:Log\s*out|Logout|My\s+account|Account|Profile)\b/i.test(body);
+}
+
 export function extractLeakixEvents(parsed: unknown): unknown[] {
   if (parsed === null) return [];
   if (!Array.isArray(parsed)) throw contractError("LeakIX search contract changed: expected a JSON array of l9event records");
@@ -209,9 +223,9 @@ interface FetchedPage {
 }
 
 async function fetchWire(page: Page, path: string): Promise<WireResponse> {
-  const raw = await page.evaluate(async (reqPath: string) => {
+  const raw = await page.evaluate(async ({ reqPath, timeoutMs }: { reqPath: string; timeoutMs: number }) => {
     const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(new Error("LeakIX request timed out after 30000ms")), FETCH_TIMEOUT_MS);
+    const timer = setTimeout(() => controller.abort(new Error(`LeakIX request timed out after ${timeoutMs}ms`)), timeoutMs);
     try {
       const response = await fetch(reqPath, {
         headers: { accept: "application/json" },
@@ -227,7 +241,7 @@ async function fetchWire(page: Page, path: string): Promise<WireResponse> {
     } finally {
       clearTimeout(timer);
     }
-  }, path);
+  }, { reqPath: path, timeoutMs: FETCH_TIMEOUT_MS });
   const res = raw as WireResponse;
   return {
     status: res.status,
@@ -392,9 +406,9 @@ export const leakixAdapter: AdapterDefinition = {
   hosts: ["leakix.net"],
   capabilities: ["internet-search", "host-search", "leak-search", "account-info"],
   auth: {
-    loginUrl: "https://leakix.net/",
+    loginUrl: "https://leakix.net/auth/login",
     domains: ["leakix.net"],
-    browserOrigins: ["https://leakix.net"],
+    isAuthenticated: isLeakixAuthenticated,
   },
   actions: {
     search: {

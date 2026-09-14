@@ -1,6 +1,6 @@
 # Bun Built-in APIs
 
-Complete reference for `Bun.*` globals and `bun:*` modules in v1.4.0.
+Complete reference for `Bun.*` globals and `bun:*` modules in v1.4.2.
 
 **Use this file first.** Before reaching for an npm package, check if Bun already ships it. Most common CLI and backend needs are covered by the built-ins below.
 
@@ -290,7 +290,7 @@ new Bun.SHA512().update("hello").digest("hex");
 // Legacy only: SHA1, SHA224, SHA384, SHA512_256, MD4, MD5
 ```
 
-For passwords, use `Bun.password` (argon2id/bcrypt). Never use raw hashes.
+For passwords, use `Bun.password` (argon2id/bcrypt). Never use raw hashes. `node:crypto` `crypto.argon2` / `argon2Sync` (`argon2d`/`i`/`id`, byte-identical to Node) work since 1.4.1.
 
 ### `Bun.randomUUIDv7` and `Bun.randomUUIDv5`
 
@@ -416,7 +416,7 @@ Outputs: `.jpeg()`, `.png()`, `.webp()`, `.heic()`, `.avif()`, then `.bytes()`, 
 return new Response(new Bun.Image(upload).resize(200).jpeg());
 ```
 
-Platform caveat: JPEG, PNG, WebP, GIF, and BMP are portable. HEIC, AVIF, and TIFF use OS backends and vary by platform.
+Platform caveat: JPEG, PNG, WebP, GIF, and BMP are portable. HEIC, AVIF, and TIFF use OS backends and vary by platform. 1.4.2 decodes 4-component CMYK and YCCK JPEGs (converted to RGB on decode).
 
 ### `parseArgs` (from `node:util`)
 
@@ -573,6 +573,10 @@ await Bun.write("./out.json", { a: 1 }); // auto JSON.stringify
 await Bun.write("./out.bin", someArrayBuffer);
 await Bun.write(Bun.stdout, "to stdout");
 await Bun.write("./dest.txt", Bun.file("./src.txt")); // copy
+await Bun.write("./big.tar.gz", await fetch(url)); // 1.4.1: streams Response/Request/ReadableStream to disk instead of buffering
+await Bun.write("./out.txt", readableStream); // 1.4.1: was "[object ReadableStream]"
+
+`fetch()` and S3 downloads pause once 256 KiB of body is unread; a discarded unread `Response` closes its connection.
 ```
 
 Incremental writes with `Bun.file().writer()`:
@@ -718,7 +722,7 @@ const text = response.body!.pipeThrough(new TextDecoderStream());
 
 ### Experimental HTTP/2 and HTTP/3 `fetch()`
 
-`fetch()` supports opt-in HTTP/2 and HTTP/3 clients in v1.3.14. These are experimental.
+`fetch()` supports opt-in HTTP/2 and HTTP/3 clients in v1.3.14. Still experimental in 1.4.2. 1.4.1 security fix: TLS is verified against the URL hostname, not a custom `Host` header; set `tls.servername` to verify an IP against a name. `fetch()` reuses unix-socket connections (custom `ca` honored; relative `unix` paths fixed across `chdir`). `localhost` and `*.localhost` resolve to loopback for `fetch()`, `WebSocket`, `Bun.connect()`, and `bun install` (not `node:net` / `node:dns`).
 
 ```ts
 await fetch("https://example.com", { protocol: "http2" });
@@ -730,6 +734,17 @@ Accepted protocol aliases: `"http2"`, `"h2"`, `"http1.1"`, `"h1"`, `"http3"`, `"
 Do not make these the default production recommendation yet.
 
 For request-body compression, `fetch()` accepts `compress: "gzip" | "deflate" | "br" | "zstd"` or `{ encoding, level }`. Proxy configuration can be `{ url, headers }` when proxy-specific headers are needed.
+
+### WebSocket client extras (1.4.1)
+
+```ts
+const socket = new WebSocket("wss://example.com/feed");
+socket.pause(); // true: stop TCP reads, apply backpressure (Bun extension, not in browsers)
+socket.isPaused; // true
+socket.resume(); // true
+socket.bufferedAmount; // queued send bytes (was always 0)
+ws.binaryType = "blob"; // also on ServerWebSocket and the ws package (server ArrayBuffer mode now emits ArrayBuffer)
+```
 
 ### TCP sockets: `Bun.listen` and `Bun.connect`
 
@@ -854,6 +869,21 @@ Bun.serve({
   fetch: handler,
 });
 ```
+
+### HTTP/2 server (stable in 1.4.1)
+
+```ts
+Bun.serve({
+  tls: { key, cert },
+  http2: true, // same port serves HTTP/1.1 + HTTP/2 (ALPN over TLS, preface sniffing on cleartext); same routes/fetch handler; req.url/req.body identical
+  // http1: false, // refuse HTTP/1.x clients
+  fetch(req) {
+    return new Response("hi");
+  },
+});
+```
+
+No WebSocket or response trailers over HTTP/2 yet.
 
 ### Experimental HTTP/3 server
 
@@ -1299,6 +1329,8 @@ Access via `process.env` or `Bun.env`. Disable by setting `env = false` in `bunf
 bun --env-file=.env.production server.ts
 ```
 
+Explicit `--env-file` also reads pipes, FIFOs, and `/dev/stdin` since 1.4.1 (e.g. `--env-file=<(echo A=1)`); the default `.env*` lookup still skips non-regular files.
+
 When a CLI accepts `--env-file` from user input, resolve the path, verify it sits under an allowlisted directory, and reject symlinks. Pointing a privileged process at an attacker-controlled file becomes credential injection.
 
 ### Build-time inlining
@@ -1324,7 +1356,7 @@ import data from "./data.json" with { type: "json" };
 import wasm from "./m.wasm"; // auto
 ```
 
-Embed-type imports bundle the asset into compiled executables.
+Embed-type imports bundle the asset into compiled executables. On TypeScript 7.1+, `bun-types` types the import from its `with { type }` attribute (`text`, `file`, `md`/`markdown`, `toml`, `yaml`, `jsonc`, `json5`, `xml`, `sqlite`, `html`).
 
 ## `import.meta`
 

@@ -16,6 +16,10 @@ const RATE_RETRY_AFTER_MS = 45000;
 const MAX_CARDS = 60;
 const QUERY_MAX_BYTES = 4000;
 
+function validateFofaNativeCookies(cookieNames: readonly string[]): readonly string[] {
+  return cookieNames.includes("fofa_token") ? [] : ["FOFA session"];
+}
+
 function fail(name: string, message: string): never {
   const error = new ApiMakerError(`${name}: ${message}`);
   error.name = name;
@@ -1393,7 +1397,7 @@ export const fofaWebAdapter: AdapterDefinition = {
   auth: {
     loginUrl: "https://fofa.info/",
     domains: ["fofa.info"],
-    browserOrigins: ["https://fofa.info", "https://api.fofa.info", "https://v5static.fofa.info"],
+    validateNativeCookies: validateFofaNativeCookies,
   },
   actions: {
     search: {

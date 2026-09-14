@@ -2,7 +2,10 @@ export class GuardBlockedError extends Error {
   override name = "GuardBlockedError";
 }
 
+export type GuardMode = "exact-origin" | "adapter";
+
 export interface GuardOptions {
+  mode?: GuardMode;
   hosts?: readonly string[];
   origins?: readonly string[];
   allowWebSocket?: boolean;
@@ -139,6 +142,7 @@ export async function classifyRequest(
   const url = req.url();
   if (isSocketUrl(url)) {
     if (!opts.allowWebSocket) return { decision: "block", reason: "websocket-disabled" };
+    if (opts.mode === "adapter") return { decision: "allow", reason: "adapter-websocket-origin" };
     const mapped = socketHttpOrigin(url);
     if (!mapped || !allowed.has(mapped)) return { decision: "block", reason: "outside-origin" };
     return { decision: "allow", reason: "websocket-origin" };
@@ -148,7 +152,8 @@ export async function classifyRequest(
   if (parts.scheme !== "http" && parts.scheme !== "https") {
     return { decision: "block", reason: `unsupported-scheme:${parts.scheme}` };
   }
-  if (!allowed.has(parts.origin)) return { decision: "block", reason: "outside-origin" };
+  const adapterMode = opts.mode === "adapter";
+  if (!adapterMode && !allowed.has(parts.origin)) return { decision: "block", reason: "outside-origin" };
   const rtype = req.resourceType().toLowerCase();
   if (!opts.allowEventStream) {
     if (rtype === "eventsource") return { decision: "block", reason: "sse-disabled" };
@@ -159,7 +164,7 @@ export async function classifyRequest(
       /* ignore header lookup failures */
     }
   }
-  return { decision: "allow", reason: "exact-origin" };
+  return { decision: "allow", reason: adapterMode ? "adapter-http-origin" : "exact-origin" };
 }
 
 interface WebSocketRouteLike {
@@ -185,7 +190,7 @@ function pushEvidence(
   });
 }
 
-/** Enforce exact-origin routing on a Playwright context or page. */
+/** Enforce origin routing on a Playwright context or page. Exact-origin mode (the default, used by capture) restricts traffic to hosts/origins; adapter mode permits any valid HTTP/HTTPS origin and, when WebSockets are opted in, any ws/wss origin. */
 export async function installGuard(target: Routable, opts: GuardOptions): Promise<GuardHandle> {
   const allowed = resolveAllowed(opts);
   const stats: GuardStats = { allowed: 0, blocked: 0 };
@@ -242,6 +247,8 @@ export async function installGuard(target: Routable, opts: GuardOptions): Promis
     let verdict: { decision: "allow" | "block"; reason: string };
     if (!opts.allowWebSocket) {
       verdict = { decision: "block", reason: "websocket-disabled" };
+    } else if (opts.mode === "adapter") {
+      verdict = { decision: "allow", reason: "adapter-websocket-origin" };
     } else {
       const mapped = socketHttpOrigin(url);
       verdict = mapped && allowed.has(mapped)

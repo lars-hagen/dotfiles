@@ -1,0 +1,173 @@
+#!/usr/bin/env python3
+"""Fetch page markdown via Exa (standard library only, anonymous tier works)."""
+
+from __future__ import annotations
+
+import argparse
+import json
+import os
+import sys
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+
+from _client import ExaError, call_api, call_tool, escape_metadata, scrub
+from _render import clip
+
+MIN_CHARACTERS = 1
+MAX_CHARACTERS = 100_000
+DEFAULT_CHARACTERS = 3000
+
+
+def parse_args() -> argparse.Namespace:
+    parser = argparse.ArgumentParser(
+        description="Fetch clean markdown for one or more URLs via Exa.",
+        usage="%(prog)s [--max-characters N] URL...",
+    )
+    parser.add_argument("--max-characters", type=int, default=DEFAULT_CHARACTERS)
+    parser.add_argument("--max-age-hours", type=int, metavar="HOURS")
+    parser.add_argument("--live-crawl-timeout", type=int, metavar="MILLISECONDS")
+    parser.add_argument("--subpages", type=int, metavar="N")
+    parser.add_argument("--subpage-target", action="append", metavar="TERM")
+    parser.add_argument("--json", action="store_true", help="emit deterministic compact JSON")
+    parser.add_argument("urls", nargs="+")
+    args = parser.parse_args()
+    if len(args.urls) > 20:
+        parser.error("at most 20 URLs may be fetched at once")
+    if any(not url.strip() for url in args.urls):
+        parser.error("URL must not be empty")
+    args.urls = [url.strip() for url in args.urls]
+    if not MIN_CHARACTERS <= args.max_characters <= MAX_CHARACTERS:
+        parser.error(f"--max-characters must be between {MIN_CHARACTERS} and {MAX_CHARACTERS}")
+    if args.max_age_hours is not None and not -1 <= args.max_age_hours <= 720:
+        parser.error("--max-age-hours must be between -1 and 720")
+    if args.live_crawl_timeout is not None and not 1 <= args.live_crawl_timeout <= 90_000:
+        parser.error("--live-crawl-timeout must be between 1 and 90000 milliseconds")
+    if args.subpages is not None and not 1 <= args.subpages <= 100:
+        parser.error("--subpages must be between 1 and 100")
+    if args.subpage_target and args.subpages is None:
+        parser.error("--subpage-target requires --subpages")
+    if args.subpage_target and any(not term.strip() or len(term) > 100 for term in args.subpage_target):
+        parser.error("each --subpage-target must be nonempty and at most 100 characters")
+    if args.subpage_target:
+        args.subpage_target = [term.strip() for term in args.subpage_target]
+    if any(value is not None for value in (args.max_age_hours, args.live_crawl_timeout, args.subpages)):
+        if args.max_characters > 10_000:
+            parser.error("advanced contents supports at most 10000 characters per page")
+    return args
+
+
+def normalize_contents(result: dict, content_limit: int) -> list[dict]:
+    records: list[dict] = []
+    for page in result.get("results", []):
+        if not isinstance(page, dict):
+            continue
+        title = page.get("title")
+        title = (
+            " ".join(escape_metadata(title).split())
+            if isinstance(title, str) and title.strip()
+            else "Untitled page"
+        )
+        url = page.get("url")
+        record: dict = {"title": title}
+        if isinstance(url, str) and url.strip():
+            record["url"] = escape_metadata(url.strip())
+        text = page.get("text")
+        if isinstance(text, str) and text.strip():
+            record["content"] = clip(text.strip(), content_limit)
+        subpages = page.get("subpages")
+        subpage_records: list[dict] = []
+        if isinstance(subpages, list) and subpages:
+            for subpage in subpages:
+                if not isinstance(subpage, dict):
+                    continue
+                sub_title = subpage.get("title")
+                sub_title = (
+                    " ".join(escape_metadata(sub_title).split())
+                    if isinstance(sub_title, str) and sub_title.strip()
+                    else "Untitled subpage"
+                )
+                sub_record: dict = {"title": sub_title}
+                sub_url = subpage.get("url")
+                if isinstance(sub_url, str) and sub_url.strip():
+                    sub_record["url"] = escape_metadata(sub_url.strip())
+                sub_text = subpage.get("text")
+                if isinstance(sub_text, str) and sub_text.strip():
+                    sub_record["content"] = clip(sub_text.strip(), content_limit)
+                subpage_records.append(sub_record)
+        if subpage_records:
+            record["subpages"] = subpage_records
+        records.append(record)
+    return records
+
+
+def render_contents(records: list[dict]) -> str:
+    blocks: list[str] = []
+    for record in records:
+        lines = [f"# {record['title']}"]
+        if record.get("url"):
+            lines.append(record["url"])
+        if record.get("content"):
+            lines.extend(["", record["content"]])
+        if record.get("subpages"):
+            lines.extend(["", "## Subpages"])
+            for subpage in record["subpages"]:
+                lines.extend(["", f"### {subpage['title']}"])
+                if subpage.get("url"):
+                    lines.append(subpage["url"])
+                if subpage.get("content"):
+                    lines.extend(["", subpage["content"]])
+        blocks.append("\n".join(lines))
+    return "\n\n".join(blocks) if blocks else "No content."
+
+
+def main() -> int:
+    args = parse_args()
+    try:
+        advanced = any(
+            value is not None
+            for value in (args.max_age_hours, args.live_crawl_timeout, args.subpages)
+        )
+        if advanced:
+            arguments = {
+                "urls": args.urls,
+                "text": {"maxCharacters": args.max_characters},
+            }
+            optional = {
+                "maxAgeHours": args.max_age_hours,
+                "livecrawlTimeout": args.live_crawl_timeout,
+                "subpages": args.subpages,
+                "subpageTarget": args.subpage_target,
+            }
+            arguments.update({key: value for key, value in optional.items() if value is not None})
+            records = normalize_contents(call_api("/contents", arguments), args.max_characters)
+            text = render_contents(records)
+        else:
+            text = clip(
+                call_tool(
+                    "web_fetch_exa",
+                    {"urls": args.urls, "maxCharacters": args.max_characters},
+                ),
+                args.max_characters * len(args.urls),
+            )
+    except ExaError as error:
+        print(escape_metadata(scrub(str(error))), file=sys.stderr)
+        return 1
+    if args.json:
+        document = {
+            "provider": "exa",
+            "operation": "fetch",
+            "urls": args.urls,
+            "results": records if advanced else [{
+                "title": "Fetched content",
+                "source_urls": args.urls,
+                "content": text,
+            }],
+        }
+        print(json.dumps(document, ensure_ascii=False, separators=(",", ":")))
+    else:
+        print(text)
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

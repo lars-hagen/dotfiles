@@ -12,6 +12,7 @@ import {
   shodanDedupeKey,
   shodanFacetUrl,
   shodanSearchUrl,
+  waitForShodanChallenge,
 } from "../src/adapters/shodan.ts";
 import { validateAdapter } from "../src/adapters/registry.ts";
 
@@ -105,7 +106,7 @@ describe("shodan account safety", () => {
 
 describe("shodan interactive login", () => {
   it("detects authenticated account and search pages without reading credentials", async () => {
-    const page = (host: string, path: string, table: string, hasLogout: boolean) => ({
+    const page = (host: string, path: string, table: string, hasLogout: boolean, hasAccountLink = false) => ({
       evaluate: async (fn: () => unknown) => {
         const previousWindow = globalThis.window;
         const previousDocument = globalThis.document;
@@ -117,7 +118,7 @@ describe("shodan interactive login", () => {
               : `${table} ${hasLogout ? "Sign out" : "Sign in"}` },
             querySelector: (selector: string) => selector === "table"
               ? (table ? { textContent: table } : null)
-              : (hasLogout ? {} : null),
+              : (hasLogout || (hasAccountLink && selector.includes("account.shodan.io")) ? {} : null),
           },
         });
         try { return fn(); } finally {
@@ -126,9 +127,33 @@ describe("shodan interactive login", () => {
       },
     });
     expect(await isShodanAuthenticated(page("account.shodan.io", "/", "Account Overview Account Level Free Member No", true) as never)).toBe(true);
-    expect(await isShodanAuthenticated(page("shodan.io", "/dashboard", "Dashboard Developer Access", false) as never)).toBe(true);
+    expect(await isShodanAuthenticated(page("shodan.io", "/dashboard", "Dashboard Developer Access", false) as never)).toBe(false);
+    expect(await isShodanAuthenticated(page("beta.shodan.io", "/dashboard", "Dashboard Developer Access", false, true) as never)).toBe(true);
     expect(await isShodanAuthenticated(page("shodan.io", "/search", "", true) as never)).toBe(true);
     expect(await isShodanAuthenticated(page("shodan.io", "/login", "", true) as never)).toBe(false);
+  });
+
+  it("keeps a headed action open until a Cloudflare challenge clears", async () => {
+    const challenge = { hasCfChallenge: true };
+    const ready = { hasCfChallenge: false };
+    const states = [challenge, ready];
+    const events: string[] = [];
+    const resolved = await waitForShodanChallenge(
+      { evaluate: async () => states.shift() } as never,
+      { status: () => 403 } as never,
+      {
+        profile: "test",
+        signal: new AbortController().signal,
+        headless: false,
+        emit: (event) => events.push(event),
+      },
+      "search",
+      50,
+      1,
+    );
+    expect(resolved.signals.hasCfChallenge).toBe(false);
+    expect(resolved.response).toBeNull();
+    expect(events).toEqual(["shodan_challenge_wait_started", "shodan_challenge_cleared"]);
   });
 });
 

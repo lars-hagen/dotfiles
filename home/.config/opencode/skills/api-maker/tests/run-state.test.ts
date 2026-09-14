@@ -569,9 +569,9 @@ describe("target command validation", () => {
 
     const ids = path.join(runPath, "boundary-ids.txt");
     fs.writeFileSync(ids, "swagger-api\n");
-    const nuclei = ["nuclei", "-u", selected.origin, "-id", ids, "-pt", "http", "-dr", "-retries", "0", "-rl", "2", "-c", "2", "-bs", "2", "-mt", "60s"];
+    const nuclei = ["nuclei", "-u", selected.origin, "-id", ids, "-pt", "http", "-dr", "-disable-update-check", "-retries", "0", "-rl", "2", "-c", "2", "-bs", "2", "-mt", "60s"];
     state.validateTargetCommand(nuclei, selected, null, 120, 65);
-    for (const index of [11, 13, 15]) expectError(() => state.validateTargetCommand(nuclei.with(index, "3"), selected, null, 120, 65), "at most 2");
+    for (const index of [12, 14, 16]) expectError(() => state.validateTargetCommand(nuclei.with(index, "3"), selected, null, 120, 65), "at most 2");
     expectError(() => state.validateTargetCommand(nuclei, selected, null, 120, 59), "must cover max-time");
     expectError(() => state.validateTargetCommand(nuclei, selected, null, 120, 66), "at most 65 seconds");
 
@@ -585,6 +585,16 @@ describe("target command validation", () => {
     expectError(() => state.validateTargetCommand(ffuf, selected, null, 25, 66), "65 seconds");
     fs.appendFileSync(words, "\nextra");
     expectError(() => state.validateTargetCommand(ffuf, selected, null, 26, 65), "1-25 entries");
+  });
+
+  it("requires -disable-update-check on every managed nuclei command", () => {
+    const selected = state.selectOrigin("https://example.com");
+    const ids = path.join(runPath, "disable-update-check-ids.txt");
+    fs.writeFileSync(ids, "swagger-api\n");
+    const withoutFlag = ["nuclei", "-u", selected.origin, "-id", ids, "-pt", "http", "-dr", "-retries", "0", "-rl", "2", "-c", "2", "-bs", "2", "-mt", "60s"];
+    expectError(() => state.validateTargetCommand(withoutFlag, selected, null, 120, 65), "disable-update-check");
+    const withFlag = ["nuclei", "-u", selected.origin, "-id", ids, "-pt", "http", "-dr", "-disable-update-check", "-retries", "0", "-rl", "2", "-c", "2", "-bs", "2", "-mt", "60s"];
+    state.validateTargetCommand(withFlag, selected, null, 120, 65);
   });
 
   it("allows only bodyless GET and HEAD curl requests", () => {
@@ -682,7 +692,7 @@ describe("target command validation", () => {
       [["curl", "--globoff", "--max-time", "15", "--max-redirs", "0", "-H", "Host: sibling.example", selected.origin], 1, 20],
       [["httpx", "-u", selected.origin, "-nfs", "-timeout", "10", "-retries", "0", "-rl", "2", "-t", "2", "-H", "Host: sibling.example"], 1, 30],
       [["katana", "-u", selected.origin, "-dr", "-cs", selected.scopeRegex, "-rl", "2", "-c", "2", "-p", "2", "-retry", "0", "-d", "3", "-mdp", "80", "-ct", "38s", "-H", "Host: sibling.example"], 76, 45],
-      [["nuclei", "-u", selected.origin, "-id", ids, "-pt", "http", "-dr", "-retries", "0", "-rl", "2", "-c", "2", "-bs", "2", "-mt", "60s", "-H", "Host: sibling.example"], 120, 65],
+      [["nuclei", "-u", selected.origin, "-id", ids, "-pt", "http", "-dr", "-disable-update-check", "-retries", "0", "-rl", "2", "-c", "2", "-bs", "2", "-mt", "60s", "-H", "Host: sibling.example"], 120, 65],
       [["ffuf", "-w", words, "-u", `${selected.origin}/FUZZ`, "-rate", "2", "-t", "2", "-maxtime", "60", "-H", ":authority: sibling.example"], 1, 65],
     ];
     for (const [argv, requests, timeout] of commands) {
@@ -715,7 +725,7 @@ describe("target command validation", () => {
     expectError(
       () =>
         state.validateTargetCommand(
-          ["nuclei", "-u", selected.origin, "-id", ids, "-pt", "http", "-dr", "-retries", "0", "-rl", "2", "-c", "2", "-bs", "2", "-mt", "2s", "-config", "custom.yaml"],
+          ["nuclei", "-u", selected.origin, "-id", ids, "-pt", "http", "-dr", "-disable-update-check", "-retries", "0", "-rl", "2", "-c", "2", "-bs", "2", "-mt", "2s", "-config", "custom.yaml"],
           selected,
           null,
           120,
@@ -833,7 +843,7 @@ describe("tool versions and scanner isolation", () => {
     const selected = state.selectOrigin("https://example.com");
     const ids = path.join(runPath, "nuclei-catalog-ids.txt");
     fs.writeFileSync(ids, "swagger-api\n");
-    const argv = ["nuclei", "-u", selected.origin, "-id", ids, "-pt", "http", "-dr", "-retries", "0", "-rl", "2", "-c", "2", "-bs", "2", "-mt", "2s"];
+    const argv = ["nuclei", "-u", selected.origin, "-id", ids, "-pt", "http", "-dr", "-disable-update-check", "-retries", "0", "-rl", "2", "-c", "2", "-bs", "2", "-mt", "2s"];
     const previousHome = process.env.HOME;
     process.env.HOME = fakeHome;
     try {
@@ -868,7 +878,7 @@ describe("tool versions and scanner isolation", () => {
     const selected = state.selectOrigin("https://example.com");
     const ids = path.join(runPath, "nuclei-ids.txt");
     fs.writeFileSync(ids, "swagger-api\n");
-    const argv = ["nuclei", "-u", selected.origin, "-id", ids, "-pt", "http", "-dr", "-retries", "0", "-rl", "2", "-c", "2", "-bs", "2", "-mt", "2s"];
+    const argv = ["nuclei", "-u", selected.origin, "-id", ids, "-pt", "http", "-dr", "-disable-update-check", "-retries", "0", "-rl", "2", "-c", "2", "-bs", "2", "-mt", "2s"];
     const before = manifest();
     const previousHome = process.env.HOME;
     process.env.HOME = emptyHome;

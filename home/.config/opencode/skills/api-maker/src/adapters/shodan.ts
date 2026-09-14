@@ -7,6 +7,8 @@ export const SHODAN_SEARCH_ORIGIN = "https://www.shodan.io";
 export const SHODAN_ACCOUNT_ORIGIN = "https://account.shodan.io";
 const REQUEST_TIMEOUT_MS = 30_000;
 const RETRY_WAIT_CAP_MS = 10_000;
+const CHALLENGE_WAIT_MS = 45_000;
+const CHALLENGE_POLL_MS = 1_000;
 const QUERY_MAX_BYTES = 4_000;
 const FACET_MAX_CHARS = 128;
 const FACET_RE = /^[a-zA-Z0-9_.-]+$/;
@@ -144,6 +146,31 @@ function checkPageSignals(signals: PageSignals, response: Response | null, kind:
   if (signals.accessAlert) fail("ShodanAccessError", `Shodan access restricted: ${signals.accessAlert}`);
 }
 
+export async function waitForShodanChallenge(
+  page: Page,
+  response: Response | null,
+  context: AdapterContext,
+  kind: string,
+  waitMs = CHALLENGE_WAIT_MS,
+  pollMs = CHALLENGE_POLL_MS,
+): Promise<{ signals: PageSignals; response: Response | null }> {
+  let signals = await readPageSignals(page);
+  if (!signals.hasCfChallenge) return { signals, response };
+  if (context.headless !== false) checkPageSignals(signals, response, kind);
+
+  context.emit("shodan_challenge_wait_started", { kind, waitMs });
+  const deadline = Date.now() + waitMs;
+  while (Date.now() < deadline) {
+    await sleep(Math.min(pollMs, Math.max(1, deadline - Date.now())), context.signal);
+    signals = await readPageSignals(page);
+    if (!signals.hasCfChallenge) {
+      context.emit("shodan_challenge_cleared", { kind });
+      return { signals, response: null };
+    }
+  }
+  fail("ShodanCloudflareError", `Cloudflare challenge on Shodan ${kind} page did not clear within ${waitMs}ms`);
+}
+
 /** Detect a completed interactive login without exposing account data. */
 export async function isShodanAuthenticated(page: Page): Promise<boolean> {
   const signals = await page.evaluate(() => {
@@ -151,15 +178,15 @@ export async function isShodanAuthenticated(page: Page): Promise<boolean> {
     const path = window.location.pathname.toLowerCase();
     const body = document.body?.innerText ?? "";
     const hasLogout = Boolean(document.querySelector('a[href*="/logout"]')) || /\b(?:log out|sign out)\b/i.test(body);
+    const hasAccountLink = Boolean(document.querySelector('a[href*="account.shodan.io"], a[href="/account"], a[href^="/account/"]'));
     const accountOverview = /account overview/i.test(body);
     const accountLevel = /account level/i.test(body);
-    const dashboard = /\bdashboard\b/i.test(body);
     let authenticated = false;
     if (path.includes("/login")) return { authenticated };
     if (host === "account.shodan.io") {
       authenticated = accountOverview && accountLevel && hasLogout;
     } else if (host === "beta.shodan.io" || host === "shodan.io" || host.endsWith(".shodan.io")) {
-      authenticated = path.includes("/dashboard") ? dashboard : hasLogout;
+      authenticated = hasLogout || (path.includes("/dashboard") && hasAccountLink);
     }
     return { authenticated };
   });
@@ -309,8 +336,9 @@ export function normalizeShodanSearchPage(parsed: ParsedSearchPage, hasNoResults
 
 async function fetchSearchPage(page: Page, query: string, pageNumber: number, context: AdapterContext) {
   const response = await navigateWithRetry(page, shodanSearchUrl(query, pageNumber), context);
-  const signals = await readPageSignals(page);
-  checkPageSignals(signals, response, "search");
+  const resolved = await waitForShodanChallenge(page, response, context, "search");
+  checkPageSignals(resolved.signals, resolved.response, "search");
+  const signals = resolved.signals;
   return normalizeShodanSearchPage(await parseSearchDom(page, query), signals.hasNoResultsNote);
 }
 
@@ -417,8 +445,8 @@ async function runFacet(args: Record<string, unknown>, context: AdapterContext):
   const facet = parseShodanFacet(args.facet);
   return withWorkPage(context, async (page) => {
     const response = await navigateWithRetry(page, shodanFacetUrl(query, facet), context);
-    const signals = await readPageSignals(page);
-    checkPageSignals(signals, response, "facet");
+    const resolved = await waitForShodanChallenge(page, response, context, "facet");
+    checkPageSignals(resolved.signals, resolved.response, "facet");
     const hasNoInfo = await page.evaluate(() => /no information available/i.test(document.body?.innerText ?? ""));
     if (hasNoInfo) return asJson({ query, facet, totalResults: 0, entries: [], entryCount: 0 });
     const parsed = await page.evaluate((): FacetDom => {
@@ -470,8 +498,8 @@ export function sanitizeShodanAccount(rows: unknown): Record<string, Json> {
 async function runAccount(_args: Record<string, unknown>, context: AdapterContext): Promise<Json> {
   return withWorkPage(context, async (page) => {
     const response = await navigateWithRetry(page, `${SHODAN_ACCOUNT_ORIGIN}/`, context);
-    const signals = await readPageSignals(page);
-    checkPageSignals(signals, response, "account");
+    const resolved = await waitForShodanChallenge(page, response, context, "account");
+    checkPageSignals(resolved.signals, resolved.response, "account");
     const rows = await page.evaluate(() => {
       const table = document.querySelector("table");
       if (!table) return null;
@@ -495,7 +523,6 @@ export const shodanAdapter: AdapterDefinition = {
   auth: {
     loginUrl: `${SHODAN_SEARCH_ORIGIN}/dashboard`,
     domains: ["shodan.io", "www.shodan.io", "beta.shodan.io", "account.shodan.io"],
-    browserOrigins: [SHODAN_SEARCH_ORIGIN, SHODAN_ACCOUNT_ORIGIN],
     isAuthenticated: isShodanAuthenticated,
   },
   actions: {

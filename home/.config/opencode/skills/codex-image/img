@@ -1,0 +1,495 @@
+#!/usr/bin/env bun
+// codex-image (bun, stdlib): generate and edit images through the local CLIProxyAPI.
+// Zero dependencies: node:util parseArgs plus Bun builtins. Flag names are
+// literal kebab-case, so none of the Citty key-mapping shims are needed.
+import { parseArgs } from "node:util";
+import { join, dirname, basename, extname, resolve } from "node:path";
+import { promises as fs } from "node:fs";
+
+const MODELS = [
+  "gpt-image-2.5-flare",
+  "gpt-image-2.5-sunburst",
+  "gpt-image-2.5",
+  "gpt-image-2",
+  "gpt-image-1.5",
+] as const;
+const ALIASES: Record<string, string> = { "gpt-image-2.5": "gpt-image-2.5-flare" };
+const DEFAULT_MODEL = "gpt-image-2.5-flare";
+const MAX_PROMPT = 32000;
+const MIN_PX = 655360, MAX_PX = 8294400, MAX_EDGE = 3840;
+const ASPECT_ALIASES: Record<string, string> = {
+  square: "1:1", landscape: "3:2", portrait: "2:3", wide: "16:9", tall: "9:16",
+};
+
+function fail(msg: string, code = 2): never {
+  console.error(`codex-image: ${msg}`);
+  process.exit(code);
+}
+function warn(msg: string) {
+  console.error(`codex-image: warning: ${msg}`);
+}
+
+function credentials(): { key: string; base: string } {
+  const key = process.env.OPENCODE_CLIPROXY_API_KEY ?? "";
+  if (!key) fail("OPENCODE_CLIPROXY_API_KEY is not set");
+  return { key, base: (process.env.CLIPROXY_BASE_URL ?? "http://127.0.0.1:8317").replace(/\/+$/, "") };
+}
+
+function resolveModel(name: string): string {
+  if (!(MODELS as readonly string[]).includes(name))
+    fail(`unsupported model '${name}'; choices: ${MODELS.join(", ")}`);
+  return ALIASES[name] ?? name;
+}
+
+function parseSize(raw: string, model: string): string {
+  if (raw === "auto") return "auto";
+  if (model === "gpt-image-1.5" && !["1024x1024", "1536x1024", "1024x1536"].includes(raw))
+    fail("gpt-image-1.5 --size choices: auto, 1024x1024, 1536x1024, 1024x1536");
+  const m = /^(\d+)x(\d+)$/i.exec(raw);
+  if (!m) fail(`bad --size '${raw}'; use auto or WIDTHxHEIGHT`);
+  const w = Number(m[1]), h = Number(m[2]);
+  if (w % 16 || h % 16) fail(`--size ${w}x${h}: both edges must be multiples of 16`);
+  if (Math.max(w, h) > MAX_EDGE) fail(`--size ${w}x${h}: max edge is ${MAX_EDGE}px`);
+  if (Math.max(w, h) / Math.min(w, h) > 3) fail(`--size ${w}x${h}: aspect ratio exceeds 3:1`);
+  const px = w * h;
+  if (px < MIN_PX || px > MAX_PX) fail(`--size ${w}x${h}: pixels must be ${MIN_PX}..${MAX_PX}`);
+  if (Math.max(w, h) > 2560 || px > 2560 * 1440)
+    warn(`${w}x${h} is above 2560x1440 and experimental on 2.x models`);
+  return `${w}x${h}`;
+}
+
+function sizeForAspect(raw: string, model: string): string {
+  if (raw === "auto") return "auto";
+  const aspect = ASPECT_ALIASES[raw.toLowerCase()] ?? raw;
+  const m = /^(\d+(?:\.\d+)?):(\d+(?:\.\d+)?)$/.exec(aspect);
+  if (!m) fail(`bad --aspect '${raw}'; use auto, square, landscape, portrait, wide, tall, or W:H`);
+  const ratio = Number(m[1]) / Number(m[2]);
+  if (!Number.isFinite(ratio) || ratio < 1 / 3 || ratio > 3)
+    fail(`--aspect ${raw}: ratio must be between 1:3 and 3:1`);
+  if (model === "gpt-image-1.5") {
+    const choices: [number, string][] = [[1, "1024x1024"], [1.5, "1536x1024"], [2 / 3, "1024x1536"]];
+    const match = choices.find(([r]) => Math.abs(ratio / r - 1) < 0.001);
+    if (!match) fail("gpt-image-1.5 --aspect choices: auto, 1:1, 3:2, 2:3");
+    return match[1];
+  }
+  const targetPixels = 1536 * 1024;
+  const round16 = (n: number) => Math.max(16, Math.round(n / 16) * 16);
+  const short = round16(Math.sqrt(targetPixels / Math.max(ratio, 1 / ratio)));
+  const w = ratio >= 1 ? round16(short * ratio) : short;
+  const h = ratio >= 1 ? short : round16(short / ratio);
+  return parseSize(`${w}x${h}`, model);
+}
+
+async function readPrompt(prompt: string | undefined, file: string | undefined): Promise<string> {
+  let text: string;
+  if (file) {
+    if (prompt) fail("pass either PROMPT or --prompt-file, not both");
+    try {
+      text = (await Bun.file(file).text()).trim();
+    } catch (e) {
+      fail(`cannot read --prompt-file: ${(e as Error).message}`);
+    }
+  } else {
+    if (!prompt) fail("missing PROMPT (or use --prompt-file)");
+    text = prompt!;
+  }
+  if (text.length > MAX_PROMPT) fail(`prompt is ${text.length} chars; max is ${MAX_PROMPT}`);
+  return text;
+}
+
+type Common = {
+  prompt?: string; promptFile?: string; model: string; size?: string; aspect?: string; quality: string;
+  background: string; format: string; compression?: number; moderation: string;
+  timeout: number; out?: string; force: boolean; exactSize: boolean; dryRun: boolean; json: boolean;
+};
+
+async function commonFields(a: Common) {
+  const model = resolveModel(a.model);
+  const size = a.size ? parseSize(a.size, model) : sizeForAspect(a.aspect ?? "1:1", model);
+  a.size = size;
+  if ((a.quality === "xhigh" || a.quality === "max") && !model.startsWith("gpt-image-2.5"))
+    fail(`--quality ${a.quality} needs a gpt-image-2.5 model`);
+  if (a.background === "transparent" && a.format !== "png" && a.format !== "webp")
+    fail("--background transparent requires --format png or webp");
+  if (a.background === "transparent" && a.compression !== undefined)
+    fail("--background transparent does not support --compression");
+  if (a.compression !== undefined && a.format !== "jpeg" && a.format !== "webp")
+    fail("--compression only applies to --format jpeg or webp");
+  const prompt = await readPrompt(a.prompt, a.promptFile);
+  const fields: Record<string, string | number> = {
+    model, prompt, quality: a.quality, background: a.background,
+    moderation: a.moderation, output_format: a.format,
+  };
+  if (size !== "auto") fields.size = size;
+  if (a.compression !== undefined) fields.output_compression = a.compression;
+  return fields;
+}
+
+async function statPath(p: string): Promise<"dir" | "file" | "missing"> {
+  try {
+    const st = await fs.stat(p);
+    return st.isDirectory() ? "dir" : "file";
+  } catch {
+    return "missing";
+  }
+}
+
+async function planOutputs(out: string | undefined, n: number, ext: string,
+  model: string, size: string, quality: string): Promise<string[]> {
+  const stamp = new Date().toISOString().replace(/[-:T]/g, "").slice(0, 13);
+  const dflt = `codex-${model}-${size}-${quality}-${stamp}.${ext}`;
+  const idx = (i: number) => dflt.replace(`.${ext}`, `-${i}.${ext}`);
+  if (!out) return n === 1 ? [dflt] : Array.from({ length: n }, (_, i) => join(".", idx(i + 1)));
+  if (out.includes("%d"))
+    return n === 1 ? [out.replace("%d", "1")]
+      : Array.from({ length: n }, (_, i) => out.replace("%d", String(i + 1)));
+  const statOut = await statPath(out);
+  if (statOut === "dir" || (statOut === "missing" && extname(out) === "" && n > 1)) {
+    await fs.mkdir(out, { recursive: true });
+    return Array.from({ length: n }, (_, i) => join(out, n > 1 ? idx(i + 1) : dflt));
+  }
+  if (n > 1) fail("--out with n>1 must be a directory or contain %d");
+  const parent = dirname(resolve(out));
+  if ((await statPath(parent)) !== "dir") fail(`--out directory does not exist: ${parent}`);
+  return [out];
+}
+
+async function checkOverwrite(paths: string[], force?: boolean) {
+  const existing: string[] = [];
+  for (const p of paths) {
+    try { await fs.access(p); existing.push(p); } catch { /* absent */ }
+  }
+  if (existing.length && !force)
+    fail(`refusing to overwrite without --force: ${existing.join(", ")}`);
+}
+
+function imageInfo(buf: Buffer): { dims: string; alpha: boolean } {
+  try {
+    if (buf.subarray(0, 8).equals(Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]))) {
+      const w = buf.readUInt32BE(16), h = buf.readUInt32BE(20);
+      return { dims: `${w}x${h}`, alpha: buf[25] === 4 || buf[25] === 6 };
+    }
+    if (buf.subarray(0, 4).toString() === "RIFF" && buf.subarray(8, 12).toString() === "WEBP") {
+      const fourcc = buf.subarray(12, 16).toString();
+      if (fourcc === "VP8X") {
+        const w = buf.readUIntLE(24, 3) + 1, h = buf.readUIntLE(27, 3) + 1;
+        return { dims: `${w}x${h}`, alpha: (buf[20] & 0x10) !== 0 };
+      }
+      if (fourcc === "VP8L") {
+        const w = (buf[21] | ((buf[22] & 0x3f) << 8)) + 1;
+        const h = (((buf[22] >> 6) | (buf[23] << 2) | ((buf[24] & 0x0f) << 10))) + 1;
+        return { dims: `${w}x${h}`, alpha: true };
+      }
+      if (fourcc === "VP8 ") {
+        const w = buf.readUInt16LE(26) & 0x3fff, h = buf.readUInt16LE(28) & 0x3fff;
+        return { dims: `${w}x${h}`, alpha: false };
+      }
+    }
+    if (buf[0] === 0xff && buf[1] === 0xd8) {
+      let pos = 2;
+      while (pos < buf.length) {
+        if (buf[pos] !== 0xff) break;
+        const marker = buf[pos + 1];
+        if (marker === 0xc0 || marker === 0xc1 || marker === 0xc2)
+          return { dims: `${buf.readUInt16BE(pos + 7)}x${buf.readUInt16BE(pos + 5)}`, alpha: false };
+        pos += marker === 0xd8 || marker === 0xd9 || (marker >= 0xd0 && marker <= 0xd7)
+          ? 2 : 2 + buf.readUInt16BE(pos + 2);
+      }
+    }
+  } catch { /* degrade */ }
+  return { dims: "unknown", alpha: false };
+}
+
+async function readApiError(res: Response): Promise<string> {
+  const text = (await res.text()).slice(0, 500);
+  try {
+    const parsed = JSON.parse(text);
+    return parsed?.error?.message ?? text;
+  } catch {
+    return text;
+  }
+}
+
+async function apiPost(url: string, key: string, timeoutMs: number,
+  init: Omit<RequestInit, "headers" | "signal"> & { headers?: Record<string, string> }) {
+  const res = await fetch(url, {
+    ...init,
+    headers: { Authorization: `Bearer ${key}`, ...init.headers },
+    signal: AbortSignal.timeout(timeoutMs),
+  }).catch((e) => fail(`request failed: ${(e as Error).message}`, 1));
+  if (!res.ok) fail(`image API error (HTTP ${res.status}): ${await readApiError(res)}`, 1);
+  const body = await res.json() as { data?: { b64_json?: string }[] };
+  if (!Array.isArray(body.data) || !body.data.length) fail("unexpected image API response shape", 1);
+  return body.data;
+}
+
+type Saved = { path: string; bytes: number; dims: string; alpha: boolean; sourceDims?: string };
+async function saveImages(paths: string[], items: { b64_json?: string }[],
+  targetSize: string, format: string, compression?: number, exactSize = false): Promise<Saved[]> {
+  const saved: Saved[] = [];
+  for (let i = 0; i < Math.min(paths.length, items.length); i++) {
+    const b64 = items[i].b64_json ?? "";
+    if (!b64) fail("API response item had no b64_json payload", 1);
+    let buf = Buffer.from(b64, "base64");
+    const source = imageInfo(buf);
+    let sourceDims: string | undefined;
+    if (exactSize && targetSize !== "auto" && source.dims !== "unknown" && source.dims !== targetSize) {
+      const [sw, sh] = source.dims.split("x").map(Number);
+      const [tw, th] = targetSize.split("x").map(Number);
+      const ratioDelta = Math.abs((sw / sh) / (tw / th) - 1);
+      if (ratioDelta <= 0.01) {
+        const image = new Bun.Image(buf).resize(tw, th, { filter: "lanczos3" });
+        const encoded = format === "png" ? image.png()
+          : format === "jpeg" ? image.jpeg({ quality: compression ?? 90 })
+            : image.webp({ quality: compression ?? 90 });
+        buf = Buffer.from(await encoded.buffer());
+        sourceDims = source.dims;
+      } else {
+        warn(`${paths[i]} is ${source.dims} (${(sw / sh).toFixed(3)}:1), target ${targetSize} (${(tw / th).toFixed(3)}:1); kept native size to avoid distortion`);
+      }
+    }
+    await Bun.write(paths[i], buf);
+    const info = imageInfo(buf);
+    saved.push({ path: paths[i], bytes: buf.length, dims: info.dims, alpha: info.alpha, sourceDims });
+  }
+  return saved;
+}
+
+function warnNoAlpha(saved: Saved[]) {
+  for (const s of saved)
+    if (!s.alpha) warn(`${s.path} has no alpha channel; transparency was not honored`);
+}
+
+function emit(saved: Saved[], model: string, quality: string,
+  secs: number, asJson?: boolean, extra: Record<string, unknown> = {}) {
+  if (asJson) {
+    console.log(JSON.stringify({
+      files: saved.map((s) => ({
+        path: s.path, bytes: s.bytes, dimensions: s.dims,
+        ...(s.sourceDims ? { source_dimensions: s.sourceDims } : {}),
+        model, quality, seconds: Math.round(secs * 10) / 10,
+      })),
+      ...extra,
+    }, null, 2));
+    return;
+  }
+  for (const s of saved)
+    console.log(`saved ${s.path} (${s.bytes} bytes, ${s.dims}${s.sourceDims ? ` from ${s.sourceDims}` : ""}, ${model}, ${quality}, ${secs.toFixed(1)}s)`);
+}
+
+// --- argument parsing (node:util, no dependencies) ---
+
+const SHARED_OPTIONS = {
+  "prompt-file": { type: "string" },
+  model: { type: "string", default: DEFAULT_MODEL },
+  aspect: { type: "string" },
+  size: { type: "string" },
+  quality: { type: "string", default: "medium" },
+  background: { type: "string", default: "auto" },
+  format: { type: "string", default: "png" },
+  compression: { type: "string" },
+  moderation: { type: "string", default: "auto" },
+  timeout: { type: "string", default: "300" },
+  out: { type: "string" },
+  force: { type: "boolean", default: false },
+  "exact-size": { type: "boolean", default: false },
+  "dry-run": { type: "boolean", default: false },
+  json: { type: "boolean", default: false },
+  help: { type: "boolean", short: "h", default: false },
+} as const;
+
+const SHARED_HELP = `  PROMPT                    Image prompt text (or use --prompt-file).
+  --prompt-file FILE        Read prompt from file.
+  --model NAME              ${MODELS.join(", ")} (default ${DEFAULT_MODEL}).
+  --aspect RATIO            auto, square, landscape, portrait, wide, tall, or W:H (default 1:1).
+  --size AUTO|WxH           Explicit API dimensions; mutually exclusive with --aspect.
+  --quality Q               auto/low/medium/high/xhigh/max (default medium).
+  --background B            auto/transparent/opaque (default auto).
+  --format F                png/jpeg/webp (default png).
+  --compression 0-100       jpeg/webp only.
+  --moderation M            auto/low (default auto).
+  --timeout SECS            Request timeout (default 300).
+  --out PATH                Output file, directory, or %d pattern for n>1.
+  --force                   Allow overwriting existing files.
+  --exact-size              Resize matching-aspect output exactly to the resolved request size.
+  --dry-run                 Validate and print; send nothing.
+  --json                    Machine-readable output.`;
+
+const TOP_HELP = `Generate and edit images via Codex (local CLIProxyAPI).
+
+USAGE img generate|edit [OPTIONS] [PROMPT]
+
+COMMANDS
+  generate    Generate images from a prompt.
+  edit        Edit up to 16 input images.`;
+
+const GENERATE_HELP = `Generate images from a prompt.
+
+USAGE img generate [OPTIONS] [PROMPT]
+
+OPTIONS
+${SHARED_HELP}
+  --n 1-10                  Variants; --out must then be a directory or %d pattern.`;
+
+const EDIT_HELP = `Edit up to 16 input images.
+
+USAGE img edit [OPTIONS] [PROMPT] --image FILE [--image FILE ...]
+
+OPTIONS
+${SHARED_HELP}
+  --image FILE              Input image; repeatable or comma-separated (max 16).
+  --mask FILE               Optional mask PNG.
+  --input-fidelity F        high/low, gpt-image-1.5 only.`;
+
+function num(v: string | undefined, name: string, dflt: number): number {
+  if (v === undefined) return dflt;
+  const n = Number(v);
+  if (!Number.isFinite(n)) fail(`bad --${name} '${v}'`);
+  return n;
+}
+
+function oneOf(v: string, name: string, choices: readonly string[]): string {
+  if (!choices.includes(v)) fail(`bad --${name} '${v}'; choices: ${choices.join(", ")}`);
+  return v;
+}
+
+function toList(v: string | string[] | undefined): string[] {
+  const arr = Array.isArray(v) ? v : v === undefined ? [] : [v];
+  return arr.flatMap((s) => String(s).split(",")).map((s) => s.trim()).filter(Boolean);
+}
+
+type Parsed = ReturnType<typeof parseArgs>;
+function parseCmd(rest: string[], options: Parameters<typeof parseArgs>[0]["options"]): Parsed {
+  try {
+    return parseArgs({ args: rest, strict: true, allowPositionals: true, options });
+  } catch (e) {
+    return fail(`bad arguments: ${(e as Error).message.replace(/^.+?: /, "")}`);
+  }
+}
+function shared(p: Parsed, positionals: string[]): Common {
+  const v = p.values as Record<string, string | boolean | string[] | undefined>;
+  const str = (k: string) => v[k] as string | undefined;
+  const compression = str("compression") === undefined
+    ? undefined : num(str("compression"), "compression", -1);
+  if (compression !== undefined && (compression < 0 || compression > 100))
+    fail("--compression must be 0-100");
+  if (str("aspect") !== undefined && str("size") !== undefined)
+    fail("pass either --aspect or --size, not both");
+  return {
+    prompt: positionals[0],
+    promptFile: str("prompt-file"),
+    model: str("model") ?? DEFAULT_MODEL,
+    size: str("size"),
+    aspect: str("aspect") ?? "1:1",
+    quality: oneOf(str("quality") ?? "medium", "quality",
+      ["auto", "low", "medium", "high", "xhigh", "max"]),
+    background: oneOf(str("background") ?? "auto", "background",
+      ["auto", "transparent", "opaque"]),
+    format: oneOf(str("format") ?? "png", "format", ["png", "jpeg", "webp"]),
+    compression,
+    moderation: oneOf(str("moderation") ?? "auto", "moderation", ["auto", "low"]),
+    timeout: num(str("timeout"), "timeout", 300),
+    out: str("out"),
+    force: Boolean(v.force),
+    exactSize: Boolean(v["exact-size"]),
+    dryRun: Boolean(v["dry-run"]),
+    json: Boolean(v.json),
+  };
+}
+
+async function cmdGenerate(rest: string[]) {
+  const p = parseCmd(rest, { ...SHARED_OPTIONS, n: { type: "string", default: "1" } });
+  if (p.values.help) { console.log(GENERATE_HELP); return; }
+  const n = num(p.values.n as string | undefined, "n", 1);
+  if (n < 1 || n > 10 || !Number.isInteger(n)) fail("--n must be 1-10");
+  const a = shared(p, p.positionals);
+  const fields = await commonFields(a);
+  const paths = await planOutputs(a.out, n, a.format, String(fields.model),
+    String(fields.size ?? "auto"), String(fields.quality));
+  await checkOverwrite(paths, a.force);
+  if (a.dryRun) {
+    if (a.json) console.log(JSON.stringify({ endpoint: "POST /v1/images/generations", requests: n, params_per_request: { ...fields, n: 1, prompt_chars: String(fields.prompt).length }, postprocess: a.exactSize ? "exact-if-aspect-matches" : "native", outputs: paths }, null, 2));
+    else console.log(`dry-run: ${n}x POST /v1/images/generations model=${fields.model} size=${fields.size ?? "auto"} resize=${a.exactSize ? "exact-if-aspect-matches" : "native"} quality=${fields.quality} n=1 -> ${paths.join(", ")}`);
+    return;
+  }
+  const { key, base } = credentials();
+  const started = Bun.nanoseconds();
+  const saved: Saved[] = [];
+  for (let i = 0; i < n; i++) {
+    const items = await apiPost(`${base}/v1/images/generations`, key, a.timeout * 1000, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ ...fields, n: 1 }),
+    });
+    saved.push(...await saveImages([paths[i]], items, a.size ?? "auto", a.format, a.compression, a.exactSize));
+  }
+  if (fields.background === "transparent") warnNoAlpha(saved);
+  emit(saved, String(fields.model), String(fields.quality),
+    (Bun.nanoseconds() - started) / 1e9, a.json, { endpoint: "/v1/images/generations" });
+}
+
+async function cmdEdit(rest: string[]) {
+  const p = parseCmd(rest, {
+    ...SHARED_OPTIONS,
+    image: { type: "string", multiple: true },
+    mask: { type: "string" },
+    "input-fidelity": { type: "string" },
+  });
+  if (p.values.help) { console.log(EDIT_HELP); return; }
+  const v = p.values as Record<string, string | boolean | string[] | undefined>;
+  const a = shared(p, p.positionals);
+  const images = toList(v.image as string | string[] | undefined);
+  const mask = v.mask as string | undefined;
+  const inputFidelity = v["input-fidelity"] as string | undefined;
+  const fields = await commonFields(a);
+  if (!images.length) fail("edit needs at least one --image");
+  if (images.length > 16) fail("edit accepts at most 16 --image inputs");
+  if (inputFidelity !== undefined && fields.model !== "gpt-image-1.5")
+    fail("--input-fidelity only applies to gpt-image-1.5 (2.x is always high)");
+  if (inputFidelity !== undefined && inputFidelity !== "high" && inputFidelity !== "low")
+    fail(`bad --input-fidelity '${inputFidelity}'`);
+  const paths = await planOutputs(a.out, 1, a.format, String(fields.model),
+    String(fields.size ?? "auto"), String(fields.quality));
+  await checkOverwrite(paths, a.force);
+  if (a.dryRun) {
+    if (a.json) console.log(JSON.stringify({ endpoint: "POST /v1/images/edits", params: { ...fields, prompt_chars: String(fields.prompt).length }, postprocess: a.exactSize ? "exact-if-aspect-matches" : "native", inputs: images, mask: mask ?? null, outputs: paths }, null, 2));
+    else console.log(`dry-run: POST /v1/images/edits model=${fields.model} size=${fields.size ?? "auto"} resize=${a.exactSize ? "exact-if-aspect-matches" : "native"} inputs=${images.length} mask=${Boolean(mask)} -> ${paths[0]}`);
+    return;
+  }
+  const { key, base } = credentials();
+  const form = new FormData();
+  for (const [k, val] of Object.entries(fields)) form.append(k, String(val));
+  if (inputFidelity !== undefined) form.append("input_fidelity", inputFidelity);
+  for (const img of images) {
+    const f = Bun.file(img);
+    if (!(await f.exists())) fail(`cannot read --image ${img}`);
+    form.append("image[]", f, basename(img));
+  }
+  if (mask) {
+    const f = Bun.file(mask);
+    if (!(await f.exists())) fail("cannot read --mask");
+    form.append("mask", f, basename(mask));
+  }
+  const started = Bun.nanoseconds();
+  const items = await apiPost(`${base}/v1/images/edits`, key, a.timeout * 1000, {
+    method: "POST",
+    body: form,
+  });
+  const saved = await saveImages(paths, items, a.size ?? "auto", a.format, a.compression, a.exactSize);
+  if (fields.background === "transparent") warnNoAlpha(saved);
+  emit(saved, String(fields.model), String(fields.quality),
+    (Bun.nanoseconds() - started) / 1e9, a.json, { endpoint: "/v1/images/edits" });
+}
+
+async function main() {
+  const [cmd, ...rest] = Bun.argv.slice(2);
+  if (cmd === "generate") await cmdGenerate(rest);
+  else if (cmd === "edit") await cmdEdit(rest);
+  else if (cmd === "--help" || cmd === "-h" || cmd === undefined) console.log(TOP_HELP);
+  else fail(`unknown command '${cmd}'; use generate|edit`);
+}
+// No top-level await: bun build --compile rejects it at the entrypoint.
+main().catch((e) => {
+  console.error(`codex-image: ${(e as Error)?.message ?? e}`);
+  process.exit(1);
+});

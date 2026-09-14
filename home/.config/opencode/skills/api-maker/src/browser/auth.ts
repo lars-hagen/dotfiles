@@ -1,5 +1,6 @@
 import type { Page } from "playwright-core";
-import { readFile, stat } from "node:fs/promises";
+import path from "node:path";
+import { readFile, rm, stat } from "node:fs/promises";
 import { ApiMakerError } from "../core/error.ts";
 import {
   adapterRoot,
@@ -33,6 +34,7 @@ export interface NativeImportOptions {
   adapter: string;
   profile: string;
   allowedDomains: readonly string[];
+  validateNativeCookies?: (cookieNames: readonly string[]) => readonly string[];
   source?: NativeBrowser | string;
   sourceProfile?: string;
 }
@@ -92,12 +94,14 @@ export function toStorageCookies(rows: readonly unknown[]): StoredCookie[] {
       : typeof r.hostname === "string" && r.hostname ? r.hostname
       : "";
     if (!name || !domainRaw) continue;
-    const domain = String(domainRaw).trim();
+    const bareDomain = String(domainRaw).trim();
+    const domain = r.hostOnly === false && !bareDomain.startsWith(".") ? `.${bareDomain}` : bareDomain;
     if (!domain) continue;
     const expires =
       numOr(r.expires, numOr(r.expirationDate, numOr(r.expiry, -1))) === 0
         ? -1
         : numOr(r.expires, numOr(r.expirationDate, numOr(r.expiry, -1)));
+    const partitionKey = typeof r.partitionKey === "string" && r.partitionKey.trim() ? r.partitionKey.trim() : undefined;
     out.push({
       name,
       value,
@@ -107,6 +111,7 @@ export function toStorageCookies(rows: readonly unknown[]): StoredCookie[] {
       httpOnly: boolOr(r.httpOnly, boolOr(r.httponly, false)),
       secure: boolOr(r.secure, false),
       sameSite: sameSiteOf(r.sameSite ?? r.samesite),
+      ...(partitionKey ? { partitionKey } : {}),
     });
   }
   return out;
@@ -184,6 +189,14 @@ export async function importNativeAuth(
   const converted = toStorageCookies([...seen.values()]).filter((c) =>
     allowed.some((host) => cookieDomainMatchesHost(host, c.domain)),
   );
+  const missingAuth = opts.validateNativeCookies?.(converted.map((cookie) => cookie.name)) ?? [];
+  if (missingAuth.length > 0) {
+    throw new ApiMakerError(
+      "NativeAuthIncompleteError",
+      `native browser import is missing required authentication state: ${missingAuth.join(", ")}; wait for the browser to finish saving the login, then import again`,
+      4,
+    );
+  }
 
   let origins: StorageStateShape["origins"] = [];
   try {
@@ -200,6 +213,10 @@ export async function importNativeAuth(
   }
 
   const state: StorageStateShape = { cookies: converted, origins };
+  // A native import replaces the authoritative authentication state. Remove
+  // persistent browser copies so the next launch seeds them from this import
+  // instead of silently continuing with stale cookies.
+  await rm(path.join(dir, "browser-profile"), { recursive: true, force: true });
   await atomicWriteState(file, state);
   return { cookies: converted.length, origins: origins.length, warnings };
 }
@@ -308,6 +325,21 @@ export async function awaitManualLoginConfirmation(
   await (deps?.waitForEnter ?? defaultWaitForEnter)({ timeoutMs: opts.timeoutMs, signal: opts.signal });
 }
 
+/**
+ * Pages eligible for headed-login authentication polling: the dedicated login
+ * page plus pages created by that login flow after startup. Restored tabs from
+ * a persistent profile are excluded so a stale authenticated tab cannot report
+ * success while the freshly opened login page is still unauthenticated.
+ */
+export function headedLoginCandidates<T>(pages: readonly T[], restored: ReadonlySet<T>, loginPage: T): T[] {
+  const out: T[] = [];
+  for (const page of pages) {
+    if (page === loginPage || !restored.has(page)) out.push(page);
+  }
+  if (!out.includes(loginPage)) out.unshift(loginPage);
+  return out;
+}
+
 async function defaultHeadedLaunch(opts: {
   profileDir: string;
   loginUrl: string;
@@ -318,7 +350,7 @@ async function defaultHeadedLaunch(opts: {
   manualConfirm?: ManualConfirmDeps;
 }): Promise<unknown> {
   const { chromium } = await import("playwright-core");
-  const { launchArgs, VIEWPORT } = await import("./runtime.ts");
+  const { browserProfileDir, launchArgs, VIEWPORT } = await import("./runtime.ts");
   const browser = opts.browser ?? "chrome";
   const executablePath = browser === "brave"
     ? process.env.BRAVE_EXECUTABLE_PATH?.trim() || (
@@ -329,7 +361,7 @@ async function defaultHeadedLaunch(opts: {
           : "/usr/bin/brave-browser"
     )
     : undefined;
-  const context = await chromium.launchPersistentContext(opts.profileDir, {
+  const context = await chromium.launchPersistentContext(browserProfileDir(opts.profileDir, browser), {
     ...(executablePath ? { executablePath } : { channel: browser }),
     headless: false,
     viewport: { ...VIEWPORT },
@@ -341,6 +373,7 @@ async function defaultHeadedLaunch(opts: {
   };
   opts.signal?.addEventListener("abort", onAbort, { once: true });
   try {
+    const restored = new Set(context.pages());
     const page = await context.newPage();
     await page.goto(opts.loginUrl, { timeout: opts.timeoutMs ?? 60_000 });
     if (!opts.isAuthenticated) {
@@ -353,7 +386,7 @@ async function defaultHeadedLaunch(opts: {
       for (;;) {
         if (opts.signal?.aborted) throw new Error("headed login aborted");
         let done = false;
-        for (const candidate of context.pages()) {
+        for (const candidate of headedLoginCandidates(context.pages(), restored, page)) {
           try {
             if (await opts.isAuthenticated(candidate)) {
               done = true;

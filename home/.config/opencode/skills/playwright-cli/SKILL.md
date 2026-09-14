@@ -338,6 +338,93 @@ If an `--cdp=http://localhost:PORT` attach 404s (`Unexpected status 404 .../json
 that is this `chrome://inspect` mode: retry with the `ws://` form above instead of abandoning.
 Use the Playwright extension when remote debugging is unavailable.
 
+### Attach hangs: find the frozen tab
+
+Symptom: `attach` prints nothing and times out, although the browser is open and
+the `DevToolsActivePort` file is fresh. Do NOT restart the browser first. Attach
+talks to the current tab right after connecting, so one tab with a wedged
+renderer (frozen main thread, often caused by an earlier unbounded page `eval`)
+hangs the whole CLI while the browser itself is healthy. Diagnose the two layers
+separately with a raw socket (Node 18+, no dependencies). Save once per incident:
+
+```bash
+cat > /tmp/cdp-health.mjs <<'EOF'
+// BROWSER_WS=ws://127.0.0.1:PORT/PATH MATCH=url-substring ACTION=check|reload|recreate URL=fresh-url node /tmp/cdp-health.mjs
+const t0 = Date.now(), log = (m) => console.log(`+${Date.now()-t0}ms ${m}`);
+const WS = process.env.BROWSER_WS, MATCH = process.env.MATCH || '', ACTION = process.env.ACTION || 'check';
+const ws = new WebSocket(WS);
+let sid = null, targetId = null;
+const send = (id, method, params = {}) => ws.send(JSON.stringify(Object.assign({ id, method }, sid ? { sessionId: sid } : {}, { params })));
+const sendRoot = (id, method, params = {}) => ws.send(JSON.stringify({ id, method, params }));
+const die = (code, msg) => { log(msg); process.exit(code); };
+const killer = setTimeout(() => die(9, 'GLOBAL TIMEOUT: browser link itself is slow (confirm any browser approval popup fast, re-read DevToolsActivePort, check `lsof -iTCP:PORT` for stuck clients)'), 25000);
+ws.onopen = () => { log('ws open (browser link OK)'); send(1, 'Target.getTargets'); };
+ws.onmessage = (e) => {
+  const m = JSON.parse(e.data);
+  if (m.id === 1) {
+    const pages = m.result.targetInfos.filter((t) => t.type === 'page');
+    log(`pages=${pages.length}`);
+    pages.forEach((p) => console.log(`  - ${p.title.slice(0, 60)} | ${p.url.slice(0, 90)}`));
+    const hit = pages.find((p) => p.url.includes(MATCH)) || pages[0];
+    if (!hit) die(0, 'no page targets');
+    targetId = hit.targetId; log(`probing ${targetId.slice(0, 8)} (${ACTION})`);
+    send(2, 'Target.attachToTarget', { targetId, flatten: true });
+  }
+  if (m.id === 2) {
+    sid = m.result.sessionId;
+    if (ACTION === 'reload') { log('reloading'); send(3, 'Page.reload', {}); }
+    else if (ACTION === 'recreate') { log('closing wedged tab'); send(3, 'Target.closeTarget', { targetId }); }
+    else { log('checking main frame'); send(3, 'Page.getFrameTree'); }
+    setTimeout(() => { if (ACTION === 'check') die(4, 'PAGE PROBE WEDGED: rerun with ACTION=reload'); die(4, 'action timed out'); }, 8000);
+  }
+  if (m.id === 3) {
+    if (ACTION === 'check') {
+      const frameId = m.result.frameTree.frame.id;
+      if (frameId !== targetId) die(5, `STALE TARGET/FRAME: target=${targetId} frame=${frameId}; Playwright may expose a blank page and hang, rerun with ACTION=recreate URL=<fresh-url>`);
+      log('frame association healthy, evaluating 1+1');
+      send(4, 'Runtime.evaluate', { expression: '1+1', returnByValue: true });
+    }
+    if (ACTION === 'reload') { log('reload acked, re-probing in 6s'); setTimeout(() => { log('evaluating 1+1'); send(4, 'Runtime.evaluate', { expression: '1+1', returnByValue: true }); setTimeout(() => die(4, 'STILL WEDGED: rerun with ACTION=recreate URL=<fresh-url>'), 6000); }, 6000); }
+    if (ACTION === 'recreate') { log('closed, opening fresh'); sendRoot(4, 'Target.createTarget', { url: process.env.URL || 'about:blank' }); }
+  }
+  if (m.id === 4) {
+    if (ACTION === 'check') log('renderer HEALTHY: ' + JSON.stringify(m.result));
+    else log('done: ' + JSON.stringify(m.result || m));
+    clearTimeout(killer); process.exit(0);
+  }
+};
+ws.onerror = (e) => log('ws error: ' + e.message);
+EOF
+echo "probe saved"
+```
+
+Run the ladder. Resolve `BROWSER_WS` from the `DevToolsActivePort` recipe above first:
+
+```bash
+BROWSER_WS="ws://127.0.0.1:${CDP_PORT}${CDP_PATH}" MATCH="chatgpt.com" node /tmp/cdp-health.mjs
+# HEALTHY -> just retry the normal attach; the stall was elsewhere.
+# STALE TARGET/FRAME -> recreate only that tab. A renderer eval can succeed while
+# Playwright sees a blank page and hangs because Chrome associated the page target
+# with a different main-frame ID.
+# WEDGED  -> reload that tab and re-probe:
+BROWSER_WS="ws://127.0.0.1:${CDP_PORT}${CDP_PATH}" MATCH="chatgpt.com" ACTION=reload node /tmp/cdp-health.mjs
+# STILL WEDGED -> replace the tab (only the dead one is closed; login survives
+# via cookies, reopen the same URL fresh), then attach normally:
+BROWSER_WS="ws://127.0.0.1:${CDP_PORT}${CDP_PATH}" MATCH="chatgpt.com" ACTION=recreate URL="https://chatgpt.com/#pricing" node /tmp/cdp-health.mjs
+playwright-cli -s=brave attach --cdp="ws://127.0.0.1:${CDP_PORT}${CDP_PATH}"
+```
+
+Notes:
+- Modern Chrome/Brave may show a security popup for each new debugging
+  connection. Confirm it fast or the handshake stalls for seconds.
+- `ACTION=recreate` must send `Target.createTarget` on the browser connection,
+  without the closed page's `sessionId`; otherwise Chrome returns `Session with given id not found`.
+- `lsof -iTCP:PORT` shows who holds the debug port. Killing a stale
+  `cliDaemon.js` process drops only an automation link, never tabs, but only
+  kill daemons from your own session (match the `-s=` name).
+- Prevention: keep page `eval` small and bounded. Never loop network fetches
+  inside the page; do bulk downloads from the shell with curl instead.
+
 The extension CLI accepts only its supported channel names (normally `chrome` or `msedge`).
 For another Chromium browser, keep `--extension=chrome` and override the executable for that
 attach command with `PLAYWRIGHT_MCP_EXECUTABLE_PATH`. Do not pass an invented channel such as

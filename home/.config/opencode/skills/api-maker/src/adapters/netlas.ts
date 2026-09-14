@@ -122,13 +122,24 @@ export function normalizeNetlasTags(tag: unknown): string[] {
   const raw = Array.isArray(tag) ? tag : tag === null || tag === undefined ? [] : [tag];
   const out: string[] = [];
   for (const entry of raw) {
-    const capped = bound(entry, 200);
+    const object = recordOf(entry);
+    const candidate = typeof entry === "object" && entry !== null
+      ? object.name ?? object.fullname ?? null
+      : entry;
+    const capped = bound(candidate, 200);
     if (capped) {
       out.push(capped);
       if (out.length >= 50) break;
     }
   }
   return out;
+}
+
+export function normalizeNetlasTarget(target: unknown): string | null {
+  if (target === null || target === undefined) return null;
+  if (typeof target !== "object" || Array.isArray(target)) return bound(target, 1000);
+  const object = recordOf(target);
+  return bound(object.domain ?? object.ip ?? object.host ?? object.value ?? object.name ?? null, 1000);
 }
 
 export function normalizeNetlasHighlights(highlight: unknown): NetlasHighlight[] {
@@ -159,6 +170,11 @@ function finiteNumber(value: unknown): number | null {
   if (value === null || value === undefined) return null;
   const num = Number(value);
   return Number.isFinite(num) ? num : null;
+}
+
+function nonNegativeFiniteNumber(value: unknown): number | null {
+  const number = finiteNumber(value);
+  return number !== null && number >= 0 ? number : null;
 }
 
 export function normalizeNetlasItem(item: unknown, query: string, start: number): NetlasResult {
@@ -205,13 +221,13 @@ export function normalizeNetlasItem(item: unknown, query: string, start: number)
     path: bound(path, 1000),
     protocol: bound(protocol, 100),
     transport: bound(transport, 100),
-    target: bound(data.target ?? null, 1000),
+    target: normalizeNetlasTarget(data.target ?? null),
     hostType: bound(data.host_type ?? null, 100),
     statusCode: finiteNumber(http.status_code ?? http.statusCode ?? http.status ?? http.code),
     server: bound(headers.server ?? null, 500),
     title: bound(http.title ?? http.page_title ?? null, 500),
     bodySha256: bound(http.body_sha256 ?? http.bodySha256 ?? null, 200),
-    contentLength: finiteNumber(http.content_length ?? http.contentLength ?? http.length),
+    contentLength: nonNegativeFiniteNumber(http.content_length ?? http.contentLength ?? http.length),
     httpVersion: bound(http.version ?? http.http_version ?? http.proto ?? null, 50),
     statusLine: bound(http.status_line ?? http.statusLine ?? http.status_text ?? null, 500),
     headers,
@@ -296,9 +312,9 @@ interface FetchedResponse extends WireResponse {
 
 async function fetchWire(page: Page, path: string, timeoutMessage: string): Promise<WireResponse> {
   const raw = await page.evaluate(
-    async ({ path: reqPath, timeoutMsg }: { path: string; timeoutMsg: string }) => {
+    async ({ path: reqPath, timeoutMsg, timeoutMs }: { path: string; timeoutMsg: string; timeoutMs: number }) => {
       const controller = new AbortController();
-      const timer = setTimeout(() => controller.abort(new Error(timeoutMsg)), FETCH_TIMEOUT_MS);
+      const timer = setTimeout(() => controller.abort(new Error(timeoutMsg)), timeoutMs);
       try {
         const response = await fetch(reqPath, {
           credentials: "include",
@@ -315,7 +331,7 @@ async function fetchWire(page: Page, path: string, timeoutMessage: string): Prom
         clearTimeout(timer);
       }
     },
-    { path, timeoutMsg: timeoutMessage },
+    { path, timeoutMsg: timeoutMessage, timeoutMs: FETCH_TIMEOUT_MS },
   );
   const res = raw as WireResponse;
   return { status: res.status, contentType: res.contentType ?? "", body: res.body ?? "", retryAfter: res.retryAfter ?? null };
@@ -483,7 +499,6 @@ export const netlasAdapter: AdapterDefinition = {
   auth: {
     loginUrl: "https://app.netlas.io/responses/",
     domains: ["app.netlas.io"],
-    browserOrigins: ["https://app.netlas.io"],
   },
   actions: {
     search: {

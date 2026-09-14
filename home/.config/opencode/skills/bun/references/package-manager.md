@@ -1,6 +1,6 @@
 # Bun Package Manager
 
-Complete reference for `bun install`, `bun add`, `bun pm`, and related commands in v1.4.0.
+Complete reference for `bun install`, `bun add`, `bun pm`, and related commands in v1.4.2.
 
 ## Core Commands
 
@@ -41,6 +41,8 @@ Complete reference for `bun install`, `bun add`, `bun pm`, and related commands 
 | `--cpu=<arch>`         | Filter optional dependencies by architecture.                      |
 | `--os=<os>`            | Filter optional dependencies by OS.                                |
 | `--verbose`            | Print resolution details.                                          |
+| `--offline`            | 1.4.1: no network; every package must be cached. `offline = true` in `bunfig.toml`. |
+| `--prefer-offline`     | 1.4.1: use cache regardless of age; download only cache misses. `prefer = "offline"`. |
 
 ### `--analyze`
 
@@ -61,6 +63,32 @@ bun install --os '*' --cpu '*'
 ```
 
 Controls which `optionalDependencies` get installed. Useful when building Docker images for a target platform on a developer machine of a different platform.
+
+### Offline modes (1.4.1)
+
+```sh
+bun install --offline         # CI with warm cache / no network; missing cache entry errors naming the package
+bun install --prefer-offline  # skip metadata re-fetch staleness checks; still downloads cache misses
+```
+
+```toml
+[install]
+offline = true      # default --offline
+prefer = "offline"  # default --prefer-offline
+```
+
+### Self-contained workspace `node_modules` (1.4.1)
+
+```json
+{
+  "workspaces": {
+    "packages": ["apps/*"],
+    "selfContained": ["apps/desktop"]
+  }
+}
+```
+
+Listed workspace packages get a self-contained `node_modules` for tools expecting that layout (e.g. Electron). Yarn `"installConfig": { "hoistingLimits": "workspaces" }` in the workspace package works too.
 
 ## `bun add`
 
@@ -496,6 +524,8 @@ globalBinDir = "~/.bun/bin"
 cache = "~/.bun/install/cache"
 linker = "isolated"                    # or "hoisted"
 linkWorkspacePackages = true
+offline = false       # 1.4.1: true = default --offline
+prefer = "online"     # 1.4.1: "offline" = default --prefer-offline
 minimumReleaseAge = 0
 concurrentScripts = 5
 frozenLockfile = false

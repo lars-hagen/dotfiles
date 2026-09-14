@@ -14,7 +14,7 @@ SKILL_DIR="$HOME/.config/opencode/skills/api-maker"
 ```bash
 RUN="$(api-maker run init --target https://target.example/app --print-run | jq -r .)"
 api-maker run versions --run "$RUN" --require-all \
-  curl httpx katana nuclei ffuf nmap subfinder
+  curl httpx katana nuclei nmap
 api-maker run select-origin --run "$RUN" --origin https://target.example/
 ```
 
@@ -23,7 +23,9 @@ exact target URL and domain-scope boundary. `init` accepts `--minutes 1..15`
 (default 15), `--root`, and `--scope-root-domain` for explicit whole-domain
 scope. Fixed budgets: 400 requests total (200 primary, 200 worker), 400 per
 exact origin, at most 5 origins. `run state` reads the full manifest, origin
-ledger, and candidate ledger.
+ledger, and candidate ledger. Run `run versions --require-all
+curl httpx katana nuclei nmap` before any probe and do not probe when a
+baseline tool is missing or its version check fails.
 
 ## 2. Discover the request and preserve the first document
 
@@ -105,10 +107,14 @@ files and narrow the input instead of rerunning unchanged. `127` marks spawn
 failure. Settle orphaned reservations conservatively at full charge with exit
 124 before continuing.
 
-## 5. Map a public surface
+## 5. Mandatory public-surface baseline (minimum, in order)
 
-Use this branch only for the selected public contract or origin. Public,
-authenticated, and browser-bound contracts can coexist on one host.
+This baseline is mandatory for every selected public contract or origin, not
+optional advice. Complete each step in order, stay inside the selected exact
+origin, keep request caps and deadline budgets, never follow redirects, never
+mutate state, never brute-force, and preserve JSONL evidence for every scanner
+step. Public, authenticated, and browser-bound contracts can coexist on one
+host; apply this branch only to the selected public contract or origin.
 
 ```bash
 api-maker run validate-urls --run "$RUN" --origin https://target.example/ \
@@ -116,12 +122,119 @@ api-maker run validate-urls --run "$RUN" --origin https://target.example/ \
 api-maker run check-list --path route-candidates.txt --max 25
 ```
 
-Order: `httpx` fingerprint, then bounded same-authority `katana` crawl, then
-validated metadata checks. `nmap` covers one explicitly observed host and port
-only, never broad discovery. `subfinder` runs only when `scope-root-domain`
-was explicitly supplied, stays passive, and its output enters the ledger as
-candidates before any active probe. Never feed crawler, archive, or bundle
-output directly into a scanner; validate first.
+1. **Versions gate.** `run versions --require-all curl httpx katana nuclei
+   nmap` must succeed before probing.
+2. **httpx fingerprint (canonical).** Reserve, then execute one fingerprint
+   that captures status, length, content type, redirect location without
+   following it, body hash, response time, title, server header, tech
+   detection, IP, CNAME, CDN, and TLS details, and preserves JSONL:
+
+```bash
+api-maker run reserve --run "$RUN" --actor primary \
+  --origin https://target.example/ --requests 2 --command fingerprint \
+  --artifact "$RUN/httpx.jsonl"
+api-maker run execute --run "$RUN" --name httpx-fingerprint \
+  --actor primary --origin https://target.example/ --requests 2 \
+  --timeout-seconds 30 --artifact "$RUN/httpx.jsonl" -- \
+  httpx -silent -u https://target.example/ -nfs -timeout 10 -retries 0 \
+  -rate-limit 2 -threads 2 -sc -cl -ct -location -hash sha256 -rt -title \
+  -server -td -ip -cname -cdn -tls-grab -j -o "$RUN/httpx.jsonl"
+```
+
+3. **curl baselines.** Capture one known-good path and one random nonexistent
+   path per origin or route prefix with complete headers and body, final URL,
+   digest, and latency (status, final URL, redirect chain, content type,
+   length, digest or JSON-key shape, title, latency). Example shape, one
+   bounded request per URL:
+
+```bash
+api-maker run execute --run "$RUN" --name curl-known-good \
+  --actor primary --origin https://target.example/ --requests 1 \
+  --timeout-seconds 20 --artifact "$RUN/baselines/known-good.body" -- \
+  curl --globoff -fsS --max-time 15 --max-redirs 0 --retry 0 \
+  -D "$RUN/baselines/known-good.headers" -o "$RUN/baselines/known-good.body" \
+  -w 'url=%{url_effective} code=%{http_code} time=%{time_total}\n' \
+  https://target.example/app
+api-maker run execute --run "$RUN" --name curl-random-404 \
+  --actor primary --origin https://target.example/ --requests 1 \
+  --timeout-seconds 20 --artifact "$RUN/baselines/random-404.body" -- \
+  curl --globoff -fsS --max-time 15 --max-redirs 0 --retry 0 \
+  -D "$RUN/baselines/random-404.headers" -o "$RUN/baselines/random-404.body" \
+  -w 'url=%{url_effective} code=%{http_code} time=%{time_total}\n' \
+  https://target.example/no-such-path-9f3k2q
+sha256sum "$RUN/baselines/known-good.body" "$RUN/baselines/random-404.body"
+```
+
+   Distinguish soft-404, wildcard, login, and challenge responses before
+   accepting a route.
+4. **Nmap service probe (once).** Probe the one explicitly observed host and
+   port only with `-sV --version-light`, using the enforced bounds
+   (`-Pn`, zero retries, rate 1, at least one-second delay, at most
+   20-second host timeout, wrapper at most 25 seconds). Never broad discovery:
+
+```bash
+api-maker run execute --run "$RUN" --name nmap-service \
+  --actor primary --origin https://target.example/ --requests 20 \
+  --timeout-seconds 25 --artifact "$RUN/nmap.xml" -- \
+  nmap -Pn -sV --version-light --max-retries 0 --scan-delay 1s \
+  --max-rate 1 --host-timeout 20s -p 443 -oX "$RUN/nmap.xml" target.example
+```
+
+   Substitute the validated origin host and port for `target.example` and
+   `443`.
+5. **Katana crawl (bounded).** Run one depth-3 same-origin crawl with
+   JavaScript crawl enabled, robots/sitemap known-file discovery, redirects
+   disabled, no forms or headless mode, rate/concurrency/parallelism 2, zero
+   retries, bounded duration and page cap, and JSONL output:
+
+```bash
+api-maker run execute --run "$RUN" --name katana-crawl \
+  --actor primary --origin https://target.example/ --requests 76 \
+  --timeout-seconds 45 --artifact "$RUN/katana.jsonl" -- \
+  katana -u https://target.example/ -dr -cs '<selected-scope-regex>' \
+  -rl 2 -c 2 -p 2 -retry 0 -d 3 -mdp 80 -ct 38s \
+  -jc -kf robotstxt,sitemapxml -j -o "$RUN/katana.jsonl"
+```
+
+   Get `<selected-scope-regex>` from `run select-origin`. Never feed crawler,
+   archive, or bundle output directly into a scanner; validate first with
+   `run validate-urls` and `run check-list`.
+6. **Metadata, assets, and bundles.** Test at most 8 stack-relevant metadata
+   paths (OpenAPI, robots, sitemap, manifests, published schemas) via
+   `run check-list` plus one bounded request per validated URL. Inventory
+   observed static assets (scripts, styles, source maps) and run
+   `analyze-js` when bundles exist to close gaps left by live traffic.
+7. **Focused Nuclei only after technologies are established.** Select 1-20
+   exact reviewed template IDs from medium/high-confidence fingerprint,
+   header, asset, or bundle evidence into `nuclei-template-ids.txt` (one ID
+   per line), preflight with `run check-list --kind nuclei-id`, and cap at
+   120 requests scaled to the remaining primary budget. Every managed Nuclei
+   command must carry `-disable-update-check`, stay HTTP-only, disable
+   redirects, use rate/concurrency/bulk 2, zero retries, at most 60 seconds
+   max-time, and preserve JSONL plus raw request/response evidence:
+
+```bash
+api-maker run check-list --run "$RUN" --path nuclei-template-ids.txt \
+  --max 20 --kind nuclei-id
+api-maker run execute --run "$RUN" --name nuclei-focused \
+  --actor primary --origin https://target.example/ --requests 120 \
+  --timeout-seconds 65 --artifact "$RUN/nuclei.jsonl" -- \
+  nuclei -u https://target.example/ -id nuclei-template-ids.txt \
+  -pt http -dr -disable-update-check -retries 0 -rl 2 -c 2 -bs 2 \
+  -mt 60s -j -o "$RUN/nuclei.jsonl" -sresp -srd "$RUN/nuclei-responses"
+```
+
+   Record a coverage note listing each selected ID and why it applies from
+   observed evidence; zero findings must still record that coverage.
+8. **Reproduce every scanner lead once.** Reproduce each httpx, crawl, or
+   Nuclei lead with one read-only request (GET or HEAD, no redirect
+   following) against the saved control baselines before promoting it.
+9. **Required final report section.** Close with a report that lists tool
+   versions, observed server/framework/runtime/TLS versions with confidence
+   (high/medium/low) and evidence paths, the route/access matrix, crawl
+   coverage, Nuclei coverage (selected IDs, rationale, findings or explicit
+   zero-findings), findings, and blockers. State unknown versions as
+   `unknown` with the evidence checked rather than omitting them.
 
 ## 6. Capture streaming transports when observed
 
@@ -141,7 +254,9 @@ headers/assets; low for title or heuristic inference. Select at most 20 exact
 template IDs from medium/high-confidence evidence into a reviewed
 `nuclei-template-ids.txt` (one ID per line, no tags as executable plans),
 preflight with `run check-list --kind nuclei-id`, and cap at 120 requests
-scaled to the remaining primary budget. Treat hits as leads until the matched
+scaled to the remaining primary budget. Every managed Nuclei command must
+include `-disable-update-check` to protect the isolated template catalog.
+Treat hits as leads until the matched
 exchange or callback proves the behavior; preserve template version,
 `template-id`, `matched-at`, and the raw exchange, then reproduce once.
 `ffuf` follows only after traffic, crawl output, or bundle analysis reveals a

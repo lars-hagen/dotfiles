@@ -1,0 +1,225 @@
+#!/usr/bin/env python3
+"""Search through Parallel MCP and emit a compact evidence ledger."""
+
+from __future__ import annotations
+
+import argparse
+import datetime as dt
+import json
+import os
+import sys
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+
+from _client import (
+    ParallelError,
+    call_tool,
+    clip,
+    drop_repeated_title,
+    escape_metadata,
+    payload,
+    scrub,
+    session_id,
+)
+
+DEFAULT_RESULTS = 10
+DEFAULT_EXCERPT_CHARACTERS = 800
+MODES = ("turbo", "fast", "basic", "advanced")
+
+
+def iso_date(value: str) -> str:
+    try:
+        parsed = dt.date.fromisoformat(value)
+    except ValueError as error:
+        raise argparse.ArgumentTypeError("must be an ISO date in YYYY-MM-DD form") from error
+    if parsed.isoformat() != value:
+        raise argparse.ArgumentTypeError("must be an ISO date in YYYY-MM-DD form")
+    return value
+
+
+def parse_args() -> argparse.Namespace:
+    parser = argparse.ArgumentParser(description="Search the web through Parallel.")
+    parser.add_argument("--objective", required=True)
+    parser.add_argument("--query", action="append", required=True)
+    parser.add_argument("--session-id")
+    parser.add_argument("--num-results", type=int, default=DEFAULT_RESULTS)
+    parser.add_argument("--mode", choices=MODES)
+    parser.add_argument("--after-date", type=iso_date, metavar="YYYY-MM-DD")
+    parser.add_argument("--include-domain", action="append", metavar="DOMAIN_OR_PATH")
+    parser.add_argument("--exclude-domain", action="append", metavar="DOMAIN_OR_PATH")
+    parser.add_argument("--max-age-seconds", type=int, metavar="SECONDS")
+    parser.add_argument("--fetch-timeout-seconds", type=float, metavar="SECONDS")
+    parser.add_argument("--no-cache-fallback", action="store_true")
+    parser.add_argument("--location", metavar="COUNTRY_CODE")
+    parser.add_argument(
+        "--max-excerpt-characters", type=int, default=DEFAULT_EXCERPT_CHARACTERS
+    )
+    parser.add_argument("--json", action="store_true", help="emit deterministic compact JSON")
+    args = parser.parse_args()
+    if not 1 <= len(args.query) <= 5:
+        parser.error("provide between one and five --query values")
+    if any(not query.strip() or len(query) > 200 for query in args.query):
+        parser.error("each --query must be nonempty and at most 200 characters")
+    if not args.objective.strip() or len(args.objective) > 5000:
+        parser.error("--objective must be nonempty and at most 5000 characters")
+    if args.session_id is not None and not 1 <= len(args.session_id.strip()) <= 100:
+        parser.error("--session-id must be between 1 and 100 characters")
+    if not 1 <= args.num_results <= 20:
+        parser.error("--num-results must be between 1 and 20")
+    if not 100 <= args.max_excerpt_characters <= 10_000:
+        parser.error("--max-excerpt-characters must be between 100 and 10000")
+    if args.include_domain and args.exclude_domain:
+        parser.error("use --include-domain or --exclude-domain, not both")
+    domains = (args.include_domain or []) + (args.exclude_domain or [])
+    if len(domains) > 200 or any(not value.strip() for value in domains):
+        parser.error("source filters must be nonempty and total at most 200")
+    if args.include_domain:
+        args.include_domain = [value.strip() for value in args.include_domain]
+    if args.exclude_domain:
+        args.exclude_domain = [value.strip() for value in args.exclude_domain]
+    domains = (args.include_domain or []) + (args.exclude_domain or [])
+    if args.mode == "turbo" and any("/" in value for value in domains):
+        parser.error("domain/path filters are not supported in turbo mode")
+    if args.max_age_seconds is not None and args.max_age_seconds < 600:
+        parser.error("--max-age-seconds must be at least 600")
+    if args.fetch_timeout_seconds is not None and args.fetch_timeout_seconds <= 0:
+        parser.error("--fetch-timeout-seconds must be greater than zero")
+    if args.location is not None and (
+        len(args.location) != 2 or not args.location.isascii() or not args.location.isalpha()
+    ):
+        parser.error("--location must be a two-letter country code")
+    if args.session_id is not None:
+        args.session_id = args.session_id.strip()
+    return args
+
+
+def search_config(args: argparse.Namespace) -> dict:
+    advanced: dict = {
+        "max_results": args.num_results,
+        "excerpt_settings": {"max_chars_per_result": args.max_excerpt_characters},
+    }
+    source_policy = {
+        "include_domains": args.include_domain,
+        "exclude_domains": args.exclude_domain,
+        "after_date": args.after_date,
+    }
+    source_policy = {key: value for key, value in source_policy.items() if value is not None}
+    if source_policy:
+        advanced["source_policy"] = source_policy
+    fetch_policy = {
+        "max_age_seconds": args.max_age_seconds,
+        "timeout_seconds": args.fetch_timeout_seconds,
+        "disable_cache_fallback": True if args.no_cache_fallback else None,
+    }
+    fetch_policy = {key: value for key, value in fetch_policy.items() if value is not None}
+    if fetch_policy:
+        advanced["fetch_policy"] = fetch_policy
+    if args.location:
+        advanced["location"] = args.location.lower()
+    config: dict = {"advanced_settings": advanced}
+    if args.mode:
+        config["mode"] = args.mode
+    return config
+
+
+def normalize(result: dict, max_results: int, excerpt_limit: int) -> list[dict]:
+    records: list[dict] = []
+    seen: set[str] = set()
+    for item in result.get("results", []):
+        if not isinstance(item, dict):
+            continue
+        url = item.get("url")
+        url = escape_metadata(url.strip()) if isinstance(url, str) else ""
+        if url and url in seen:
+            continue
+        if url:
+            seen.add(url)
+        title = item.get("title")
+        title = (
+            " ".join(escape_metadata(title).split())
+            if isinstance(title, str) and title.strip()
+            else "Untitled result"
+        )
+        date = item.get("publish_date")
+        date = " ".join(escape_metadata(date).split()) if isinstance(date, str) else ""
+        excerpts = item.get("excerpts")
+        evidence = "\n".join(value for value in excerpts if isinstance(value, str)) if isinstance(excerpts, list) else ""
+        evidence = drop_repeated_title(evidence, title)
+        evidence = clip(evidence, excerpt_limit)
+        record = {"title": title, "url": url}
+        if date:
+            record["published_date"] = date
+        if evidence:
+            record["evidence"] = evidence
+        records.append(record)
+        if len(records) >= max_results:
+            break
+    return records
+
+
+def render(records: list[dict]) -> str:
+    blocks: list[str] = []
+    for index, record in enumerate(records, 1):
+        heading = f"## {index}. {record['title']}"
+        if record.get("published_date"):
+            heading += f" [{record['published_date']}]"
+        lines = [heading]
+        if record.get("url"):
+            lines.append(record["url"])
+        if record.get("evidence"):
+            lines.extend(("", record["evidence"]))
+        blocks.append("\n".join(lines))
+    return "\n\n".join(blocks) if blocks else "No results."
+
+
+def main() -> int:
+    args = parse_args()
+    arguments = {
+        "objective": args.objective.strip(),
+        "search_queries": [query.strip() for query in args.query],
+        "session_id": args.session_id or session_id(),
+    }
+    try:
+        configured = bool(os.environ.get("PARALLEL_API_KEY")) or any(
+            value is not None
+            for value in (
+                args.mode,
+                args.after_date,
+                args.include_domain,
+                args.exclude_domain,
+                args.max_age_seconds,
+                args.fetch_timeout_seconds,
+                args.location,
+            )
+        ) or args.no_cache_fallback
+        result = payload(
+            call_tool(
+                "web_search",
+                arguments,
+                search_config=search_config(args) if configured else None,
+            ),
+            "search",
+        )
+        records = normalize(result, args.num_results, args.max_excerpt_characters)
+    except ParallelError as error:
+        print(escape_metadata(scrub(str(error))), file=sys.stderr)
+        return 1
+    for warning in result.get("warnings") or []:
+        if isinstance(warning, dict) and isinstance(warning.get("message"), str):
+            print(
+                f"parallel-search: {escape_metadata(scrub(warning['message']))}",
+                file=sys.stderr,
+            )
+    if args.json:
+        print(json.dumps(
+            {"provider": "parallel", "operation": "search", "results": records},
+            ensure_ascii=False,
+            separators=(",", ":"),
+        ))
+    else:
+        print(render(records))
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

@@ -349,14 +349,6 @@ export const replitAdapter = defineAdapter({
   auth: {
     loginUrl: "https://replit.com/~",
     domains: ["replit.com"],
-    browserOrigins: [
-      "https://replit.com",
-      "https://cdn.replit.com",
-      "https://loopman.kira.platform.replit.com",
-      "https://chateau.kira.platform.replit.com",
-      "https://taskman.kira.platform.replit.com",
-      "https://eval.kira.platform.replit.com",
-    ],
   },
   actions: {
     observe: {

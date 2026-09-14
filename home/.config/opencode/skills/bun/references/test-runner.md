@@ -1,6 +1,6 @@
 # Bun Test Runner
 
-Complete reference for `bun test` in v1.4.0. Jest-compatible API with Bun-specific enhancements.
+Complete reference for `bun test` in v1.4.2. Jest-compatible API with Bun-specific enhancements.
 
 ## Flags Cheatsheet
 
@@ -28,7 +28,7 @@ Complete reference for `bun test` in v1.4.0. Jest-compatible API with Bun-specif
 | `--only-failures`                    | Hide passing tests in output.                                            |
 | `--path-ignore-patterns=<glob>`      | Skip matching test files.                                                |
 | `--changed[=<ref>]`                  | Only run test files affected by changes vs git HEAD or given ref.        |
-| `--isolate`                          | Each test file in a fresh global object.                                 |
+| `--isolate`                          | Fresh global per file. 1.4.1: mocks/`Bun.plugin()` graphs freed after each file; TZ/proxy/TLS no longer carry; `monitorEventLoopDelay` leak fixed. |
 | `--no-isolate`                       | With `--parallel`, reuse a worker global/module registry for speed.       |
 | `--parallel=<n>`                     | Run files in N worker processes. Implies `--isolate`. Default CPU count. |
 | `--parallel-delay=<ms>`              | Delay before spawning workers after the first. Default 5.                |

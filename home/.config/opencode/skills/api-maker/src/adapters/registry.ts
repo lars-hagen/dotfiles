@@ -31,19 +31,6 @@ function domainCoveredByHosts(domain: string, hosts: string[]): boolean {
   return hosts.some((h) => d === h || d.endsWith(`.${h}`));
 }
 
-function originHost(origin: string): string | null {
-  try {
-    const u = new URL(origin);
-    if (
-      (u.protocol !== "https:" && u.protocol !== "http:") ||
-      u.username || u.password || u.pathname !== "/" || u.search || u.hash || origin !== u.origin
-    ) return null;
-    return u.hostname.toLowerCase();
-  } catch {
-    return null;
-  }
-}
-
 export function validateAdapter(def: unknown): string[] {
   const errors: string[] = [];
   if (!isRecord(def)) return ["adapter definition must be an object"];
@@ -87,14 +74,12 @@ export function validateAdapter(def: unknown): string[] {
       errors.push("auth must be an object");
     } else {
       const a = d.auth as Record<string, unknown>;
-      let loginOrigin: string | null = null;
       if (typeof a.loginUrl !== "string" || !a.loginUrl) {
         errors.push("auth.loginUrl must be a nonempty URL");
       } else {
         try {
           const u = new URL(a.loginUrl as string);
           if (u.protocol !== "https:" && u.protocol !== "http:") errors.push("auth.loginUrl must be http(s)");
-          else loginOrigin = u.origin;
         } catch {
           errors.push("auth.loginUrl must be a valid URL");
         }
@@ -110,29 +95,6 @@ export function validateAdapter(def: unknown): string[] {
             errors.push(`auth domain ${n} is not covered by hosts`);
           }
         }
-      }
-      if (a.browserOrigins !== undefined) {
-        if (!Array.isArray(a.browserOrigins)) {
-          errors.push("auth.browserOrigins must be an array of http(s) origins");
-        } else {
-          for (const o of a.browserOrigins) {
-            const host = typeof o === "string" ? originHost(o) : null;
-            if (!host) {
-              errors.push(`auth.browserOrigins must be exact http(s) origins: ${JSON.stringify(o)}`);
-            } else if (hosts.length > 0 && !domainCoveredByHosts(host, hosts)) {
-              errors.push(`auth.browserOrigins host ${host} is not covered by hosts`);
-            }
-          }
-          if (new Set(a.browserOrigins).size !== a.browserOrigins.length) {
-            errors.push("auth.browserOrigins must be unique");
-          }
-        }
-      }
-      if (
-        loginOrigin !== null &&
-        (!Array.isArray(a.browserOrigins) || !a.browserOrigins.includes(loginOrigin))
-      ) {
-        errors.push(`auth.loginUrl origin ${loginOrigin} must appear exactly in auth.browserOrigins`);
       }
     }
   }
@@ -220,12 +182,8 @@ export function validateAdapter(def: unknown): string[] {
       if (typeof a.run !== "function") errors.push(`action ${name} needs a run function`);
     }
   }
-  if (needsBrowserAuth) {
-    if (!isRecord(d.auth)) {
-      errors.push("browser-required actions require auth");
-    } else if (!Array.isArray(d.auth.browserOrigins) || d.auth.browserOrigins.length === 0) {
-      errors.push("browser-required actions require auth.browserOrigins");
-    }
+  if (needsBrowserAuth && !isRecord(d.auth)) {
+    errors.push("browser-required actions require auth");
   }
   return errors;
 }
@@ -255,7 +213,7 @@ export interface AdapterDescription {
   description: string;
   hosts: string[];
   capabilities: string[];
-  auth?: { loginUrl: string; domains: string[]; browserOrigins?: string[] };
+  auth?: { loginUrl: string; domains: string[] };
   actions: Record<
     string,
     {
@@ -314,7 +272,6 @@ export function describe(def: AdapterDefinition): AdapterDescription {
     out.auth = {
       loginUrl: def.auth.loginUrl,
       domains: [...def.auth.domains],
-      ...(def.auth.browserOrigins ? { browserOrigins: [...def.auth.browserOrigins] } : {}),
     };
   }
   return out;

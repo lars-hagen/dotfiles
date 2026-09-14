@@ -1,6 +1,6 @@
 # Bun Runtime Flags and Top-Level Commands
 
-Flags and commands that apply to the `bun` binary itself, not to a specific subcommand. Updated for v1.4.0.
+Flags and commands that apply to the `bun` binary itself, not to a specific subcommand. Updated for v1.4.2.
 
 ## Execution Shortcuts
 
@@ -168,6 +168,7 @@ Connect with the VSCode extension, Chrome DevTools, or Safari Web Inspector. Bun
 | `--max-http-header-size=<bytes>`                     | Default 16 KiB. Increase for services with oversized auth headers.                          |
 | `--zero-fill-buffers`                                | Force `Buffer.allocUnsafe()` to zero memory. Defense-in-depth for security-sensitive code.  |
 | `--no-addons`                                        | Throw on `process.dlopen`, disable `node-addons` export condition. Pure-JS safety mode.     |
+| `--no-ffi-cc`                                       | 1.4.1: `cc()` from `bun:ffi` throws `ERR_FFI_CC_DISABLED`. `--no-addons` implies it. Workers inherit; cannot re-enable. |
 | `--unhandled-rejections=<val>`                       | `strict`, `throw`, `warn`, `none`, or `warn-with-error-code`.                               |
 | `--throw-deprecation`                                | Convert deprecation warnings into errors.                                                   |
 | `--no-deprecation`                                   | Silence deprecation warnings entirely.                                                      |
@@ -201,6 +202,8 @@ The flag is inherited by nested Bun processes. Linux uses `prctl(PR_SET_PDEATHSI
 bun --no-env-file server.ts
 ```
 
+Explicit `--env-file` reads pipes, FIFOs, and `/dev/stdin` since 1.4.1 (`--env-file=<(echo A=1)`, `echo A=1 | bun --env-file=/dev/stdin app.ts`).
+
 Use `--no-env-file` or `env = false` in `bunfig.toml` for deployed processes. Running Bun through a `node` symlink, `bun --bun`, or `bunx --bun` now follows Node behavior and does not auto-load `.env`; pass `--env-file` explicitly if that mode still needs one.
 
 ### Persistent compile cache
@@ -218,7 +221,7 @@ v1.3.14 changes: `tls.getCACertificates("system")` works without `--use-system-c
 ### Hardening profile for CLIs that handle secrets
 
 ```bash
-bun --no-addons --zero-fill-buffers --unhandled-rejections=strict cli.ts
+bun --no-addons --no-ffi-cc --zero-fill-buffers --unhandled-rejections=strict cli.ts
 ```
 
 Disables native addon loading, zeroes unsafe buffers, fails loudly on unhandled rejections. Combine with `--no-install` in production and `Bun.secrets` for credential storage.

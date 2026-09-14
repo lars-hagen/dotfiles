@@ -62,6 +62,10 @@ requires a real TTY. Target profiles are namespaced by the selected exact origin
 
 One run owns normalization, scope, deadlines, reservations, checkpoints, and
 final status. Full stage sequence is in `references/web-target-workflow.md`.
+The workflow defines a mandatory deep-probe baseline (versions gate, httpx
+fingerprint, curl baselines, one exact-port Nmap probe, depth-3 Katana crawl,
+metadata plus asset inventory, focused Nuclei with coverage record, one-time
+read-only reproduction, final report); agents must follow it in order.
 
 ```bash
 RUN="$($CLI run init --target https://target.example/app --print-run | jq -r .)"
@@ -102,19 +106,17 @@ $CLI adapter shodan-web facet --query 'product:nginx' --facet country \
 $CLI adapter censys-platform search --query 'services.service_name: HTTP' \
   --profile default
 $CLI adapter censys-platform credits --profile default
-$CLI adapter fofa-api search --query 'app="Apache"' --profile default
 $CLI adapter fofa-web search --query 'app="Apache"' --size 50 --profile default
 $CLI adapter netlas-web count --query 'http.status:200' --profile default
 $CLI adapter leakix-web search --scope service --query 'port:443' \
   --profile default
 ```
 
-Built-ins: `censys-platform` (search, credits), `fofa-api` (env, account,
-search, search-pages; needs `FOFA_API_KEY` via `API_MAKER_ENV` or environment),
-`fofa-web` (search, search-pages, stats, account), `shodan-web` (search,
+Built-ins: `censys-platform` (search, credits), `fofa-web` (search,
+search-pages, stats, account), `shodan-web` (search,
 search-pages, facet, account), `netlas-web` (search, search-pages, count,
-account), `leakix-web` (search, search-pages, account). All search actions are
-`read` risk and browser-gated except `fofa-api`, which is direct HTTPS.
+account), `leakix-web` (search, search-pages, account), and `replit-web`.
+All search actions are `read` risk and browser-gated.
 `fofa-web` invokes the live frontend search module so signing values stay in
 the browser; rendered-page parsing is a bounded fallback. Adapters retry at
 most once on rate limits, honor `Retry-After`, and classify plan limits,

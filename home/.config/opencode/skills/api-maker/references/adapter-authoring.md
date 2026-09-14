@@ -88,8 +88,8 @@ agree. Bounded integers parse with explicit min/max and fail `InputError` (exit
 ## Browser modes and risks
 
 - Every action explicitly declares both `browser` and `risk`.
-- `browser: "none"`: direct HTTPS, no page. Use for official APIs such as
-  `fofa-api` with `FOFA_API_KEY` from `API_MAKER_ENV`.
+- `browser: "none"`: direct HTTPS, no page. Use for official APIs with
+  explicitly configured credentials.
 - `browser: "required"`: the CLI opens storage state, installs the
   exact-origin guard over `auth.browserOrigins`, runs the action with `page`,
   persists state, and cleans up. The action must never navigate outside those origins or disable the

@@ -1,7 +1,7 @@
 ---
 name: bun
 description: >-
-  Bun v1.4.0 (August 2026). Bun-first CLIs, services, dev servers, builds,
+  Bun v1.4.2 (September 2026). Bun-first CLIs, services, dev servers, builds,
   tests, and package management. Covers every built-in API that replaces
   common npm packages (Bun.sql, Bun.redis, Bun.secrets, Bun.WebView,
   Bun.Image, Bun.cron, Bun.Glob, Bun.semver, Bun.YAML, Bun.s3, Bun.Archive,
@@ -17,9 +17,9 @@ description: >-
   misconceptions about Bun's built-in APIs.
 ---
 
-# Bun (v1.4.0)
+# Bun (v1.4.2)
 
-Bun is an all-in-one JS/TS toolkit: runtime, bundler, package manager, test runner, and frontend dev server with browser HMR. This skill is maintained for v1.4.0, the first Rust-based release, with Node.js 26 compatibility as its baseline.
+Bun is an all-in-one JS/TS toolkit: runtime, bundler, package manager, test runner, and frontend dev server with browser HMR. This skill is maintained for v1.4.2, the first Rust-based release, with Node.js 26 compatibility as its baseline. Covers 1.4.1 additions (stable HTTP/2 serve, streaming Bun.write, pausable WebSocket, offline installs, bundler tree-shaking and preload) and 1.4.2 fixes.
 
 Docs index for agent-friendly navigation: <https://bun.sh/llms.txt>
 
@@ -30,7 +30,7 @@ Docs index for agent-friendly navigation: <https://bun.sh/llms.txt>
 3. Before adding an npm dependency, check the "Built-in Replacements" table below. Most common CLI and backend stack is already in the Bun stdlib.
 4. In production, always `bun install --frozen-lockfile --production` ahead of time and run with `--no-install`. Never `--analyze` on untrusted source.
 5. Before adding `sharp`, check whether `Bun.Image` covers the resize, convert, metadata, placeholder, or response-body workflow.
-6. HTTP/3 in `Bun.serve()` and HTTP/2/HTTP/3 `fetch()` are experimental. Do not recommend them for production unless the user explicitly asks for an experiment.
+6. HTTP/2 in `Bun.serve()` is stable since 1.4.1 (no WebSocket or trailers over HTTP/2). HTTP/3 serve and HTTP/2/HTTP/3 `fetch()` stay experimental. Do not recommend the experimental paths for production unless the user explicitly asks for an experiment.
 7. For supervised Bun processes, use `--no-orphans` so spawned child trees die when the parent supervisor is killed. Bun 1.4 supports this on Linux, macOS, and Windows.
 8. `Bun.markdown.html()` does not sanitize output. Sanitize untrusted Markdown before placing its HTML in a page.
 
@@ -103,7 +103,7 @@ One-line summary of every `Bun.*` API and `bun:*` module. For signatures and exa
 
 **Servers and I/O**
 
-- `Bun.serve` - HTTP, WebSocket, HTTPS, HTTP/2, HMR, routes
+- `Bun.serve` - HTTP/1.1 plus HTTP/2 (stable in 1.4.1, no WS/trailers; `http1: false` refuses HTTP/1.x), HTTPS, HTTP/3 (experimental), WebSocket, HMR, routes
 - `fetch` - built-in HTTP client; experimental `protocol: "http2" | "http3"` opt-in
 - `Bun.listen` / `Bun.connect` - raw TCP
 - `Bun.udpSocket` - UDP
@@ -244,7 +244,7 @@ Agents frequently get these wrong. Read this section first.
 | "`bun.lockb` is still the default"                | **Outdated.** As of v1.3, the default lockfile is the text-format `bun.lock`. Older binary `bun.lockb` still works.                                                                                                          |
 | "`bun test` is just a Jest clone"                 | **Incomplete.** v1.3 adds `--changed` (git-aware), `--parallel=N`, `--shard=M/N`, `--isolate`, `test.concurrent`, `test.serial`, `test.failing`, `expectTypeOf`. See [references/test-runner.md](references/test-runner.md). |
 | "Plugins run during `bun install`"                | **Misleading.** Install-time lifecycle scripts are disabled by default in Bun for security. Use `trustedDependencies` in `package.json` or `bun install --trust`.                                                            |
-| "HTTP/3 in Bun is production-ready"               | **Incorrect.** HTTP/3 support in `Bun.serve()` and `fetch()` remains experimental in v1.4.0.                                                                                                                                 |
+| "HTTP/3 in Bun is production-ready"               | **Incorrect.** HTTP/3 support in `Bun.serve()` and `fetch()` remains experimental in v1.4.2 (HTTP/2 serve went stable in 1.4.1).                                                                                                                                 |
 | "Playwright or Vitest cannot run under Bun"        | **Outdated.** Bun 1.4 runs Playwright, including its test runner and UI mode, and Vitest, including coverage and worker pools.                                                                                                |
 
 ### What Bun Does NOT Have (vs Vite)
@@ -344,6 +344,10 @@ if (!result.success) {
   for (const log of result.logs) console.error(log);
 }
 ```
+
+### Bun 1.4.1 bundler upgrades
+
+Namespace imports through `export * as` (zod, Effect) compile to direct references so unused exports tree-shake. Dynamic `import()` tree-shakes unread exports. `--splitting` keeps entry-shared code in the entry chunk, `--min-chunk-size=N` (`minChunkSize`) folds small chunks, browser splits auto-emit `<link rel="modulepreload">` plus `__preload` for lazy targets (off with `modulePreload: false` / `--no-module-preload`), default CJS imports compile to direct references, and `require()` of ESM is a chunk boundary under `--splitting --target bun` (off with `splitRequire: false` / `--no-split-require`). 1.4.1 also stopped renaming nested classes/functions. Note: 1.4.1 shipped a var/let rename regression that broke Elysia builds; fixed in 1.4.2.
 
 ### Plugin system
 
@@ -500,7 +504,7 @@ bun build --compile --target=bun-windows-x64 ./cli.ts --outfile mycli  # cross-c
 bun build --compile --minify --sourcemap --bytecode ./cli.ts --outfile mycli  # production
 ```
 
-Cross-compile targets: `bun-linux-x64`, `bun-linux-arm64`, `bun-windows-x64`, `bun-windows-arm64`, `bun-darwin-x64`, `bun-darwin-arm64`. Musl and CPU baseline/modern variants also available. Windows `.exe` extension added automatically. See [references/cli-backend.md](references/cli-backend.md) for the full target table.
+Cross-compile targets: `bun-linux-x64`, `bun-linux-arm64`, `bun-windows-x64`, `bun-windows-arm64`, `bun-darwin-x64`, `bun-darwin-arm64`. Cross-compiling with `--bytecode` is supported and byte-identical per input (1.4.1); `--bytecode-depth=N` caps AOT-compiled nesting. Musl and CPU baseline/modern variants also available. Windows `.exe` extension added automatically. See [references/cli-backend.md](references/cli-backend.md) for the full target table.
 
 **Startup cost warning.** Compiled binaries with heavy deps (msal, identity, ldapts) start in 700 to 900 ms warm, not the 50 ms an empty binary suggests. Lazy `await import()` does not help in compiled mode. If the target machine already has `bun` on PATH, install an `sh` shim that invokes the source entry (~110 ms warm) and ship the standalone binary only for handoff to Bun-less machines. Full scaffold in [references/cli-backend.md](references/cli-backend.md) "Standalone startup cost and the shim pattern".
 
@@ -540,7 +544,7 @@ const { exitCode } = await $`cmd`.nothrow().quiet(); // no throw on error
 
 ### Test runner
 
-`bun test` is Jest-compatible with Bun-specific extensions: `--changed` (git-aware), `--parallel=N`, `--shard=M/N`, `--timings`, `--isolate`, `test.concurrent`, `test.serial`, `test.failing`, `expectTypeOf`. Full flag and modifier reference in [references/test-runner.md](references/test-runner.md).
+`bun test` is Jest-compatible with Bun-specific extensions: `--changed` (git-aware), `--parallel=N`, `--shard=M/N`, `--timings`, `--isolate`, `test.concurrent`, `test.serial`, `test.failing`, `expectTypeOf`. Since 1.4.1 `--isolate` no longer leaks module graphs, mocks, or `Bun.plugin()` between files and no longer carries TZ/proxy/TLS settings. Full flag and modifier reference in [references/test-runner.md](references/test-runner.md).
 
 ```ts
 import { test, expect, mock, describe, beforeAll } from "bun:test";
@@ -551,7 +555,7 @@ test("example", () => {
 
 ### Package manager
 
-`bun install`, `bun add`, `bun why`, `bun audit fix`, `bun dedupe`, `bun prune`, `bun publish`, `bun patch`, `bun pm pkg/pack/version/licenses/diff`, catalogs, isolated installs, security scanner, `minimumReleaseAge`. Full coverage in [references/package-manager.md](references/package-manager.md).
+`bun install`, `bun add`, `bun why`, `bun audit fix`, `bun dedupe`, `bun prune`, `bun publish`, `bun patch`, `bun pm pkg/pack/version/licenses/diff`, catalogs, isolated installs, self-contained workspace `node_modules`, `--offline` / `--prefer-offline`, security scanner, `minimumReleaseAge`. Full coverage in [references/package-manager.md](references/package-manager.md).
 
 Production CI/Docker checklist (from `references/package-manager.md` "Production Install Checklist"):
 
@@ -572,7 +576,7 @@ Do not use `bun install --analyze` on untrusted source. See the supply-chain war
 
 See [references/quirks.md](references/quirks.md) for detailed workarounds.
 
-0. **HTTP/3 and HTTP/2 fetch are experimental** - `Bun.serve({ tls, http3: true })` and `fetch(url, { protocol: "http2" | "http3" })` are useful for experiments, not default production recommendations.
+0. **HTTP/2 serve is stable; HTTP/3 serve and HTTP/2/3 fetch are experimental** - `Bun.serve({ tls, http2: true })` is production-ready since 1.4.1 (no WebSocket/trailers over HTTP/2; `http1: false` refuses HTTP/1.x). `Bun.serve({ tls, http3: true })` and `fetch(url, { protocol: "http2" | "http3" })` stay experimental. 1.4.1 security fix: `fetch()` verifies TLS against the URL hostname, not a custom `Host` header; set `tls.servername` to verify an IP against a name.
 
 1. **WebSocket: Bun's native API differs from `ws`** - Bun's server-side WebSocket is integrated into `Bun.serve()` and is NOT API-compatible with the `ws` npm package. If a dependency expects `ws`-style server objects or Node.js HTTP upgrade handling, you do not need to leave Bun. Instead, use `ws` with Node's `http`/`https` modules inside Bun; Bun's Node compatibility layer supports this pattern. See [references/quirks.md](references/quirks.md) for the specific API mismatch details.
 

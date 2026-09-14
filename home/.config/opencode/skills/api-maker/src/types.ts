@@ -16,13 +16,14 @@ export interface CliArg {
 export interface AdapterAuth {
   loginUrl: string;
   domains: string[];
-  browserOrigins?: string[];
+  validateNativeCookies?: (cookieNames: readonly string[]) => readonly string[];
   isAuthenticated?: (page: Page) => Promise<boolean>;
 }
 
 export interface AdapterContext {
   profile: string;
   signal: AbortSignal;
+  headless?: boolean;
   page?: Page;
   browserContext?: BrowserContext;
   emit: (event: string, fields?: Record<string, Json>) => void;
@@ -35,6 +36,7 @@ export interface AdapterAction {
   risk: Risk;
   allowWebSocket?: boolean;
   allowEventStream?: boolean;
+  allowServiceWorkers?: boolean;
   maxRequests?: number;
   examples?: string[];
   run: (args: Record<string, unknown>, context: AdapterContext) => Promise<Json>;

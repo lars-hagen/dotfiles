@@ -4,8 +4,8 @@ import * as path from "node:path";
 import * as os from "node:os";
 
 export const PROFILE_RE = /^[a-zA-Z0-9_][a-zA-Z0-9_-]*$/;
-export const VIEWPORT = { width: 1720, height: 1080 } as const;
-export const WINDOW_SIZE = { width: 1720, height: 1080 } as const;
+export const VIEWPORT = { width: 1720, height: 1290 } as const;
+export const WINDOW_SIZE = { width: 1720, height: 1290 } as const;
 export const AUTOMATION_FLAG = "--disable-blink-features=AutomationControlled";
 export const LAUNCH_TIMEOUT_MS = 60_000;
 
@@ -18,6 +18,7 @@ export interface StoredCookie {
   httpOnly: boolean;
   secure: boolean;
   sameSite: "Lax" | "Strict" | "None";
+  partitionKey?: string;
 }
 
 export interface StoredOrigin {
@@ -54,6 +55,19 @@ export function profileDir(adapter: string, profile: string): string {
   return path.join(adapterRoot(adapter), profile);
 }
 
+export function browserProfileDir(dir: string, browser?: BrowserName): string {
+  return path.join(dir, "browser-profile", browser ?? "chrome");
+}
+
+export async function isBrowserProfileInitialized(browserDir: string): Promise<boolean> {
+  try {
+    const entries = await readdir(browserDir);
+    return entries.length > 0;
+  } catch {
+    return false;
+  }
+}
+
 export function stateFile(adapter: string, profile: string): string {
   return path.join(profileDir(adapter, profile), "auth-state.json");
 }
@@ -73,12 +87,16 @@ export function launchArgs(headless: boolean): string[] {
   return args;
 }
 
-export type BrowserName = "chrome" | "msedge";
+export type BrowserName = "chrome" | "brave" | "msedge";
+
+export function selectReusablePage<T extends { url(): string }>(pages: readonly T[]): T | undefined {
+  return [...pages].reverse().find((page) => page.url() !== "about:blank") ?? pages[0];
+}
 
 export function resolveBrowserName(raw: unknown): BrowserName {
   if (raw === undefined) return "chrome";
-  if (raw === "chrome" || raw === "msedge") return raw;
-  throw new Error(`unsupported browser: ${JSON.stringify(raw)} (expected "chrome" or "msedge")`);
+  if (raw === "chrome" || raw === "brave" || raw === "msedge") return raw;
+  throw new Error(`unsupported browser: ${JSON.stringify(raw)} (expected "chrome", "brave", or "msedge")`);
 }
 
 function normDomain(raw: unknown): string {
@@ -160,6 +178,9 @@ export function validateStorageState(raw: unknown): StorageStateShape {
     }
     if (ck.sameSite !== "Lax" && ck.sameSite !== "Strict" && ck.sameSite !== "None") {
       throw stateError("cookie sameSite must be Lax, Strict, or None");
+    }
+    if (ck.partitionKey !== undefined && (typeof ck.partitionKey !== "string" || !ck.partitionKey)) {
+      throw stateError("cookie partitionKey must be a nonempty string when present");
     }
   }
   for (const o of data.origins) {
@@ -304,11 +325,32 @@ export interface LaunchHandle {
   close: () => Promise<void>;
 }
 
+export async function seedPersistentContext(
+  context: Pick<BrowserContext, "addCookies" | "addInitScript">,
+  state?: StorageStateShape,
+): Promise<void> {
+  if (!state) return;
+  if (state.cookies.length > 0) await context.addCookies(state.cookies);
+  if (state.origins.length > 0) {
+    await context.addInitScript(({ origins }) => {
+      try {
+        const saved = origins.find((entry) => entry.origin === location.origin);
+        for (const item of saved?.localStorage ?? []) {
+          if (localStorage.getItem(item.name) === null) localStorage.setItem(item.name, item.value);
+        }
+      } catch {
+        // Storage can be unavailable on opaque or browser-owned documents.
+      }
+    }, { origins: state.origins });
+  }
+}
+
 export type Launcher = (opts: {
   profileDir: string;
   headless: boolean;
   browser?: BrowserName;
   storageState?: string | StorageStateShape;
+  allowServiceWorkers?: boolean;
   timeoutMs?: number;
   signal?: AbortSignal;
 }) => Promise<LaunchHandle>;
@@ -318,6 +360,7 @@ export interface BrowserRunOptions {
   profile: string;
   headless?: boolean;
   browser?: BrowserName;
+  allowServiceWorkers?: boolean;
   timeoutMs?: number;
   signal?: AbortSignal;
   allowedDomains?: readonly string[];
@@ -328,12 +371,23 @@ async function defaultLauncher(opts: {
   headless: boolean;
   browser?: BrowserName;
   storageState?: string | StorageStateShape;
+  allowServiceWorkers?: boolean;
   timeoutMs?: number;
 }): Promise<LaunchHandle> {
-  const channel = resolveBrowserName(opts.browser) === "msedge" ? "msedge" : "chrome";
+  const browser = resolveBrowserName(opts.browser);
+  const executablePath = browser === "brave"
+    ? process.env.BRAVE_EXECUTABLE_PATH?.trim() || (
+      process.platform === "darwin"
+        ? "/Applications/Brave Browser.app/Contents/MacOS/Brave Browser"
+        : process.platform === "win32"
+          ? `${process.env.PROGRAMFILES ?? "C:\\Program Files"}\\BraveSoftware\\Brave-Browser\\Application\\brave.exe`
+          : "/usr/bin/brave-browser"
+    )
+    : undefined;
+  const launchBrowser = executablePath ? { executablePath } : { channel: browser };
   const { chromium } = await import("playwright-core");
-  const browser = await chromium.launch({
-    channel,
+  const probeBrowser = await chromium.launch({
+    ...launchBrowser,
     headless: opts.headless,
     args: launchArgs(opts.headless),
     timeout: opts.timeoutMs ?? LAUNCH_TIMEOUT_MS,
@@ -341,7 +395,7 @@ async function defaultLauncher(opts: {
   try {
     let userAgent: string | undefined;
     try {
-      const probe = await browser.newContext();
+      const probe = await probeBrowser.newContext();
       try {
         const page = await probe.newPage();
         try {
@@ -355,6 +409,8 @@ async function defaultLauncher(opts: {
       }
     } catch {
       userAgent = undefined;
+    } finally {
+      await probeBrowser.close().catch(() => undefined);
     }
     let state: StorageStateShape | undefined;
     if (opts.storageState !== undefined) {
@@ -362,23 +418,26 @@ async function defaultLauncher(opts: {
         ? validateStorageState(await readFile(opts.storageState, "utf-8"))
         : validateStorageState(opts.storageState);
     }
-    const context = await browser.newContext({
-      ...(state ? { storageState: state } : {}),
+    const context = await chromium.launchPersistentContext(browserProfileDir(opts.profileDir, browser), {
+      ...launchBrowser,
+      headless: opts.headless,
+      args: launchArgs(opts.headless),
+      timeout: opts.timeoutMs ?? LAUNCH_TIMEOUT_MS,
       ...(userAgent ? { userAgent } : {}),
       viewport: { ...VIEWPORT },
-      serviceWorkers: "block",
+      serviceWorkers: opts.allowServiceWorkers ? "allow" : "block",
     });
-    const page = await context.newPage();
+    await seedPersistentContext(context, state);
+    const page = selectReusablePage(context.pages()) ?? await context.newPage();
     return {
       context,
       page,
       close: async () => {
         await context.close().catch(() => undefined);
-        await browser.close().catch(() => undefined);
       },
     };
   } catch (err) {
-    await browser.close().catch(() => undefined);
+    await probeBrowser.close().catch(() => undefined);
     throw err;
   }
 }
@@ -409,6 +468,7 @@ export async function withBrowser<T>(
   const browser = resolveBrowserName(opts.browser);
   const dir = profileDir(opts.adapter, opts.profile);
   const file = stateFile(opts.adapter, opts.profile);
+  const browserDir = browserProfileDir(dir, browser);
   await ensureDirMode(dir);
   const launcher = deps?.launcher ?? defaultLauncher;
   const timeoutMs = opts.timeoutMs ?? LAUNCH_TIMEOUT_MS;
@@ -416,12 +476,16 @@ export async function withBrowser<T>(
 
   let storageState: StorageStateShape | undefined;
   try {
-    const st = await stat(file);
-    if (st.size > 0) {
-      const raw = await readFile(file, "utf-8");
-      storageState = opts.allowedDomains === undefined
-        ? validateStorageState(raw)
-        : containStorageState(raw, opts.allowedDomains);
+    if (!(await isBrowserProfileInitialized(browserDir))) {
+      const st = await stat(file);
+      if (st.size > 0) {
+        const raw = await readFile(file, "utf-8");
+        storageState = opts.allowedDomains === undefined
+          ? validateStorageState(raw)
+          : containStorageState(raw, opts.allowedDomains);
+      }
+    } else {
+      storageState = undefined;
     }
   } catch (err) {
     if (err instanceof Error && err.message.startsWith("saved session state")) throw err;
@@ -437,6 +501,7 @@ export async function withBrowser<T>(
       headless: opts.headless ?? true,
       browser,
       storageState,
+      allowServiceWorkers: opts.allowServiceWorkers,
       timeoutMs,
       signal,
     });

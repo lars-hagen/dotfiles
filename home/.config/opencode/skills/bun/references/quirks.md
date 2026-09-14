@@ -16,6 +16,16 @@ Detailed reference for known Bun edge cases and their solutions.
 
 `bun:ffi` remains experimental. FFI moved into JavaScriptCore in 1.4; TinyCC is still used by `cc()` only. `returns: "cstring"` and `new CString(ptr)` return primitive strings, and `NULL` returns `null`. Primitive strings do not expose `.ptr`, `.byteLength`, or `.arrayBuffer`; retain the original numeric pointer when you own native memory. Use paired `"buffer"` and `"buffer_length"` arguments to keep a TypedArray pointer and byte length consistent.
 
+## Bun 1.4.1 / 1.4.2 changes
+
+- HTTP/2 `Bun.serve({ tls, http2: true })` is stable (same-port HTTP/1.1+HTTP/2, `http1: false` refuses HTTP/1.x). Still no WebSocket or trailers over HTTP/2. HTTP/3 serve and HTTP/2/3 `fetch()` stay experimental.
+- `fetch()` TLS verifies against the URL hostname, not a custom `Host` header (1.4.1 security fix). Proxies forwarding user-supplied `Host` headers must upgrade. Use `tls.servername` to verify an IP against a name.
+- 1.4.1 shipped a var/let rename regression that broke Elysia builds (`Cannot declare a var variable that shadows a let/const/class variable`); fixed in 1.4.2. The same bug could misname a `let` after a param/catch binding.
+- 1.4.1 shipped an `AsyncLocalStorage` leak (timers/immediates/pending promises created in `store.exit()` or nested `run()` pinned the outer store); fixed in 1.4.2.
+- `node:worker_threads` now emits `online` first (1.4.2; fixes `@discordjs/ws` hang). `.json()` on `Response`/`Blob`/`Bun.file()`/stdout now surfaces the real `JSON.parse` `SyntaxError` text (1.4.2). `Bun.Image` decodes CMYK/YCCK JPEGs (1.4.2).
+- `localhost`/`*.localhost` resolve to loopback for `fetch()`/`WebSocket`/`Bun.connect()`/`bun install` (1.4.1; `node:net`/`node:dns` unchanged). `fetch()`-timeout `<= 4s` early-abort and `tls.checkServerIdentity` connection-reuse regressions from 1.4.0 are fixed in 1.4.1.
+- Code-split browser builds auto-emit `<link rel="modulepreload">` and `__preload` for lazy targets (off: `modulePreload: false` / `--no-module-preload`); `require()` of ESM is a chunk boundary under `--splitting --target bun` (off: `splitRequire: false` / `--no-split-require`); still-generated namespace objects accept assignment unless `deprecatedNamespaceObjectSetters: false` (future default).
+
 ## WebSocket Compatibility
 
 ### Core issue: API shape mismatch
@@ -101,6 +111,10 @@ Bun's global `WebSocket` class mostly matches the browser spec. Known difference
 v1.3.14 fix: `perMessageDeflate: false` is now respected in WebSocket upgrade requests for both `ws` and global `WebSocket`. Bun no longer advertises `Sec-WebSocket-Extensions: permessage-deflate` when extensions are disabled, and now fails the handshake if a server responds with extensions the client did not offer.
 
 ## Experimental HTTP/2 and HTTP/3
+
+### `Bun.serve()` HTTP/2 (stable in 1.4.1)
+
+`http2: true` with TLS serves HTTP/1.1 and HTTP/2 on one port (ALPN; cleartext preface sniffing). Same routes/fetch handler. `http1: false` refuses HTTP/1.x. No WebSocket, no trailers over HTTP/2.
 
 ### `Bun.serve()` HTTP/3
 

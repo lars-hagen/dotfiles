@@ -182,7 +182,8 @@ describe("fofa-web adapter definition", () => {
     expect(validateAdapter(fofaWebAdapter)).toEqual([]);
     expect(fofaWebAdapter.hosts).toEqual(["fofa.info", "en.fofa.info", "api.fofa.info", "v5static.fofa.info"]);
     expect(fofaWebAdapter.auth?.domains).toEqual(["fofa.info"]);
-    expect(fofaWebAdapter.auth?.browserOrigins).toEqual(["https://fofa.info", "https://api.fofa.info", "https://v5static.fofa.info"]);
+    expect(fofaWebAdapter.auth?.validateNativeCookies?.(["fofa_token"])).toEqual([]);
+    expect(fofaWebAdapter.auth?.validateNativeCookies?.(["fofa_theme"])).toEqual(["FOFA session"]);
     for (const name of ["search", "search-pages", "stats", "account"]) {
       const action = fofaWebAdapter.actions[name];
       expect(action?.browser).toBe("required");

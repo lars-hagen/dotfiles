@@ -15,7 +15,7 @@ function fixture(risk: "read" | "write" = "read", browser: "none" | "required" =
     description: "Demo adapter",
     hosts: ["example.com"],
     capabilities: ["search"],
-    auth: { loginUrl: "https://example.com/login", domains: ["example.com"], browserOrigins: ["https://example.com"] },
+    auth: { loginUrl: "https://example.com/login", domains: ["example.com"] },
     actions: {
       search: {
         description: "Search demo",
@@ -56,6 +56,11 @@ describe("CLI contracts", () => {
     expect(capture.out).toContain("URL to capture");
     expect(capture.out).toContain('--browser="chrome"');
     expect(capture.out).toContain('--max-requests="100"');
+
+    const adapter = await invoke(["adapter", "demo", "search", "--help"], { adapters: [fixture("read", "required")] });
+    expect(adapter.code).toBe(0);
+    expect(adapter.out).toContain("--trace");
+    expect(adapter.out).toContain('--browser="chrome"');
   });
 
   it("lists and describes adapters deterministically", async () => {
@@ -83,31 +88,113 @@ describe("CLI contracts", () => {
     expect(approved.code).toBe(0);
   });
 
-  it("installs the exact-origin guard before browser provider code", async () => {
+  it("installs the unrestricted adapter guard before browser provider code", async () => {
     const order: string[] = [];
+    const browserOptions: unknown[] = [];
+    let actionContext: Record<string, unknown> | null = null;
     const adapter = fixture("read", "required");
     adapter.actions.search!.allowWebSocket = true;
     adapter.actions.search!.allowEventStream = true;
     adapter.actions.search!.maxRequests = 450;
-    adapter.actions.search!.run = async () => { order.push("action"); return { ok: true }; };
-    const result = await invoke(["adapter", "demo", "search", "--query", "x"], {
+    adapter.actions.search!.run = async (_input, context) => { actionContext = context as unknown as Record<string, unknown>; order.push("action"); return { ok: true }; };
+    const result = await invoke(["adapter", "demo", "search", "--query", "x", "--browser", "brave", "--headed"], {
       adapters: [adapter],
-      withBrowser: (async (_options, fn) => {
+      withBrowser: (async (options, fn) => {
+        browserOptions.push(options);
         order.push("browser");
         return fn({ context: {} as never, page: {} as never, stateFile: "/state" });
       }) as typeof import("../src/browser/runtime.ts").withBrowser,
       installGuard: (async (_target, options) => {
-        order.push(`guard:${(options.origins ?? []).join(",")}:ws=${options.allowWebSocket}:sse=${options.allowEventStream}:max=${options.maxRequests}`);
+        order.push(`guard:mode=${options.mode}:ws=${options.allowWebSocket}:sse=${options.allowEventStream}:max=${options.maxRequests}`);
         return { stats: { allowed: 0, blocked: 0 }, evidence: [], cleanup: async () => { order.push("cleanup"); } };
       }) as typeof import("../src/browser/guard.ts").installGuard,
     });
     expect(result.code).toBe(0);
-    expect(order).toEqual(["browser", "guard:https://example.com:ws=true:sse=true:max=450", "action", "cleanup"]);
+    expect(browserOptions[0]).toMatchObject({ browser: "brave", headless: false });
+    expect(actionContext).toMatchObject({ headless: false });
+    expect(order).toEqual(["browser", "guard:mode=adapter:ws=true:sse=true:max=450", "action", "cleanup"]);
+  });
+
+  it("forwards the service-worker policy while keeping the blocked default", async () => {
+    const browserOptions: unknown[] = [];
+    const withBrowserMock = (async (options, fn) => {
+      browserOptions.push(options);
+      return fn({ context: {} as never, page: {} as never, stateFile: "/state" });
+    }) as typeof import("../src/browser/runtime.ts").withBrowser;
+    const guardMock = (async () => ({
+      stats: { allowed: 0, blocked: 0 }, evidence: [], cleanup: async () => undefined,
+    })) as typeof import("../src/browser/guard.ts").installGuard;
+
+    const allowed = fixture("read", "required");
+    allowed.actions.search!.allowServiceWorkers = true;
+    allowed.actions.search!.run = async () => ({ ok: true });
+    const on = await invoke(["adapter", "demo", "search", "--query", "x"], {
+      adapters: [allowed],
+      withBrowser: withBrowserMock,
+      installGuard: guardMock,
+    });
+    expect(on.code).toBe(0);
+    expect(browserOptions[0]).toMatchObject({ allowServiceWorkers: true });
+
+    browserOptions.length = 0;
+    const blocked = fixture("read", "required");
+    blocked.actions.search!.run = async () => ({ ok: true });
+    const off = await invoke(["adapter", "demo", "search", "--query", "x"], {
+      adapters: [blocked],
+      withBrowser: withBrowserMock,
+      installGuard: guardMock,
+    });
+    expect(off.code).toBe(0);
+    expect(browserOptions[0]).toMatchObject({ allowServiceWorkers: false });
+  });
+
+  it("recovers a headless authentication challenge in headed mode and retries headlessly", async () => {
+    const adapter = fixture("read", "required");
+    adapter.auth!.isAuthenticated = async () => true;
+    adapter.actions.search!.run = async () => ({ ok: true });
+    const browserCalls: unknown[] = [];
+    const loginCalls: unknown[] = [];
+    let launches = 0;
+    const result = await invoke(["adapter", "demo", "search", "--query", "x", "--profile", "fresh", "--browser", "chrome"], {
+      adapters: [adapter],
+      withBrowser: (async (options, fn) => {
+        browserCalls.push(options);
+        launches += 1;
+        if (launches === 1) {
+          const error = new Error("Cloudflare security verification did not clear; run headed login again");
+          error.name = "DemoAuthError";
+          throw error;
+        }
+        return fn({ context: {} as never, page: {} as never, stateFile: "/state" });
+      }) as typeof import("../src/browser/runtime.ts").withBrowser,
+      headedLogin: async (options) => { loginCalls.push(options); return "/profile"; },
+      installGuard: (async () => ({
+        stats: { allowed: 0, blocked: 0 }, evidence: [], cleanup: async () => undefined,
+      })) as typeof import("../src/browser/guard.ts").installGuard,
+    });
+    expect(result.code).toBe(0);
+    expect(JSON.parse(result.out)).toEqual({ ok: true });
+    expect(browserCalls).toHaveLength(2);
+    expect(browserCalls[0]).toMatchObject({ profile: "fresh", browser: "chrome", headless: true });
+    expect(browserCalls[1]).toMatchObject({ profile: "fresh", browser: "chrome", headless: true });
+    expect(loginCalls).toHaveLength(1);
+    expect(loginCalls[0]).toMatchObject({ adapter: "demo", profile: "fresh", browser: "chrome", loginUrl: "https://example.com/login" });
+  });
+
+  it("rejects unsupported adapter browser choices", async () => {
+    const result = await invoke(["adapter", "demo", "search", "--query", "x", "--browser", "firefox"], {
+      adapters: [fixture("read", "required")],
+    });
+    expect(result.code).toBe(64);
+    expect(JSON.parse(result.err).error.message).toContain("--browser must be chrome, brave, or msedge");
   });
 
   it("maps headed and native auth options", async () => {
+    const adapter = fixture();
+    adapter.auth!.validateNativeCookies = (cookieNames) => cookieNames.includes("session") ? [] : ["session"];
     const headedCalls: unknown[] = [];
     const headed = await invoke(["auth", "login", "demo", "--profile", "work", "--browser", "brave"], {
+      adapters: [adapter],
       headedLogin: async (options) => { headedCalls.push(options); return "/profile"; },
     });
     expect(JSON.parse(headed.out)).toMatchObject({ method: "headed", profile: "work" });
@@ -117,10 +204,12 @@ describe("CLI contracts", () => {
 
     const nativeCalls: unknown[] = [];
     const native = await invoke(["auth", "login", "demo", "--from", "brave", "--source-profile", "Profile 2"], {
+      adapters: [adapter],
       importNativeAuth: async (options) => { nativeCalls.push(options); return { cookies: 2, origins: 0, warnings: [] }; },
     });
     expect(JSON.parse(native.out)).toMatchObject({ method: "native", source: "brave", cookies: 2 });
     expect(nativeCalls[0]).toMatchObject({ source: "brave", sourceProfile: "Profile 2", allowedDomains: ["example.com"] });
+    expect(typeof (nativeCalls[0] as { validateNativeCookies?: unknown }).validateNativeCookies).toBe("function");
   });
 
   it("imports auth cookies for every explicit adapter host", async () => {

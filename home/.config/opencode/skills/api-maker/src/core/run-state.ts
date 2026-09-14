@@ -1577,6 +1577,7 @@ export class RunState {
       enforce(!RunState.hasFlag(argv, new Set(["-profile-list", "--profile-list", "-pl"])), "bounded Nuclei rejects profile-list selection");
       enforce(!RunState.hasFlag(argv, MINUTE_RATE_FLAGS), "bounded Nuclei rejects alternate minute rate controls");
       RunState.validateRedirect("nuclei", argv);
+      enforce(argv.includes("-disable-update-check"), "bounded Nuclei requires -disable-update-check to protect the isolated template catalog");
       enforce(RunState.requiredNumber(argv, new Set(["-retries"]), "Nuclei retries") === 0, "Nuclei retries must be zero");
       const bounds = RunState.validateBounds("nuclei", argv, timeoutSeconds);
       const rate = bounds["Nuclei rate"] as number;

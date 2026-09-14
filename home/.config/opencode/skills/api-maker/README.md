@@ -47,8 +47,8 @@ Schema drift fails closed. No raw secrets in output.
 
 - `src/cli.ts`: command surface (`adapters`, `auth`, `adapter`, `run`,
   `wave`, `rank`, `capture`, `analyze-js`).
-- `src/adapters/`: six built-ins (`censys-platform`, `fofa-api`, `fofa-web`,
-  `shodan-web`, `netlas-web`, `leakix-web`) plus `define.ts`/`registry.ts`.
+- `src/adapters/`: six built-ins (`censys-platform`, `fofa-web`, `shodan-web`,
+  `netlas-web`, `leakix-web`, `replit-web`) plus `define.ts`/`registry.ts`.
 - `src/browser/`: auth import, runtime, exact-origin guard, capture.
 - `src/core/`: run state, scope, budgets, managed processes, errors.
 - `src/waves/`: resumable FOFA/Shodan coordinators and result ranking.

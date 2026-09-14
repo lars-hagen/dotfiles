@@ -1,0 +1,104 @@
+#!/usr/bin/env python3
+"""Find pages similar to a reference URL through the Exa REST API."""
+
+from __future__ import annotations
+
+import argparse
+import json
+import os
+import sys
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+
+from _args import iso_date
+from _client import ExaError, call_api, escape_metadata, scrub
+from _render import normalize_results, render_records
+
+SIMILAR_CATEGORIES = (
+    "company",
+    "publication",
+    "news",
+    "personal-site",
+    "people",
+    "financial-report",
+)
+
+
+def parse_args() -> argparse.Namespace:
+    parser = argparse.ArgumentParser(description="Find pages similar to a reference URL via Exa.")
+    parser.add_argument("--num-results", type=int, default=10)
+    parser.add_argument("--include-domain", action="append", metavar="DOMAIN")
+    parser.add_argument("--exclude-domain", action="append", metavar="DOMAIN")
+    parser.add_argument("--start-published", type=iso_date, metavar="YYYY-MM-DD")
+    parser.add_argument("--end-published", type=iso_date, metavar="YYYY-MM-DD")
+    parser.add_argument("--category", choices=SIMILAR_CATEGORIES)
+    parser.add_argument("--include-source-domain", action="store_true")
+    parser.add_argument("--text-max-characters", type=int, default=300, metavar="N")
+    parser.add_argument("--highlights-max-characters", type=int, default=800, metavar="N")
+    parser.add_argument("--json", action="store_true", help="emit deterministic compact JSON")
+    parser.add_argument("url")
+    args = parser.parse_args()
+    if not 1 <= args.num_results <= 50:
+        parser.error("--num-results must be between 1 and 50")
+    if args.start_published and args.end_published and args.start_published > args.end_published:
+        parser.error("--start-published must not be after --end-published")
+    for option in ("text_max_characters", "highlights_max_characters"):
+        if not 1 <= getattr(args, option) <= 10_000:
+            parser.error(f"--{option.replace('_', '-')} must be between 1 and 10000")
+    for option in ("include_domain", "exclude_domain"):
+        values = getattr(args, option)
+        if values and any(not value.strip() for value in values):
+            parser.error(f"--{option.replace('_', '-')} must not be empty")
+        if values:
+            setattr(args, option, [value.strip() for value in values])
+    args.url = args.url.strip()
+    if not args.url:
+        parser.error("URL must not be empty")
+    if args.category in ("company", "people") and (
+        args.start_published or args.end_published or args.exclude_domain
+    ):
+        parser.error("company and people categories do not support publication dates or --exclude-domain")
+    return args
+
+
+def main() -> int:
+    args = parse_args()
+    arguments = {
+        "url": args.url,
+        "numResults": args.num_results,
+        "excludeSourceDomain": not args.include_source_domain,
+        "contents": {
+            "text": {"maxCharacters": args.text_max_characters},
+            "highlights": {"maxCharacters": args.highlights_max_characters},
+        },
+    }
+    optional = {
+        "includeDomains": args.include_domain,
+        "excludeDomains": args.exclude_domain,
+        "startPublishedDate": args.start_published,
+        "endPublishedDate": args.end_published,
+        "category": args.category.replace("-", " ") if args.category else None,
+    }
+    arguments.update({key: value for key, value in optional.items() if value is not None})
+    try:
+        records = normalize_results(
+            call_api("/findSimilar", arguments),
+            "similar search",
+            max(args.highlights_max_characters, args.text_max_characters),
+        )
+    except ExaError as error:
+        print(escape_metadata(scrub(str(error))), file=sys.stderr)
+        return 1
+    if args.json:
+        print(json.dumps(
+            {"provider": "exa", "operation": "similar", "results": records},
+            ensure_ascii=False,
+            separators=(",", ":"),
+        ))
+    else:
+        print(render_records(records))
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

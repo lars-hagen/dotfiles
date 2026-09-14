@@ -1,0 +1,160 @@
+#!/usr/bin/env python3
+"""Fetch focused excerpts or full page content through Parallel MCP."""
+
+from __future__ import annotations
+
+import argparse
+import json
+import os
+import sys
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+
+from _client import (
+    ParallelError,
+    call_tool,
+    clip,
+    drop_repeated_title,
+    escape_metadata,
+    payload,
+    scrub,
+    session_id,
+)
+
+
+def parse_args() -> argparse.Namespace:
+    parser = argparse.ArgumentParser(description="Fetch URLs through Parallel.")
+    parser.add_argument("--objective")
+    parser.add_argument("--query", action="append")
+    parser.add_argument("--session-id")
+    parser.add_argument("--full-content", action="store_true")
+    parser.add_argument("--cache-only", action="store_true")
+    parser.add_argument("--max-characters", type=int)
+    parser.add_argument("--json", action="store_true", help="emit deterministic compact JSON")
+    parser.add_argument("urls", nargs="+")
+    args = parser.parse_args()
+    if len(args.urls) > 20:
+        parser.error("at most 20 URLs may be fetched at once")
+    if any(not url.strip() for url in args.urls):
+        parser.error("URL must not be empty")
+    args.urls = [url.strip() for url in args.urls]
+    if args.objective is not None and not 1 <= len(args.objective.strip()) <= 200:
+        parser.error("--objective must be between 1 and 200 characters")
+    if args.query is not None and not 1 <= len(args.query) <= 5:
+        parser.error("provide between one and five --query values")
+    if args.query and any(not query.strip() or len(query) > 200 for query in args.query):
+        parser.error("each --query must be nonempty and at most 200 characters")
+    if args.session_id is not None and not 1 <= len(args.session_id.strip()) <= 100:
+        parser.error("--session-id must be between 1 and 100 characters")
+    if args.max_characters is not None and not 100 <= args.max_characters <= 100_000:
+        parser.error("--max-characters must be between 100 and 100000")
+    if args.session_id is not None:
+        args.session_id = args.session_id.strip()
+    return args
+
+
+def http_status(value: object) -> int | None:
+    return value if type(value) is int else None
+
+
+def normalize(result: dict, full_content: bool, limit: int) -> tuple[list[dict], list[dict]]:
+    records: list[dict] = []
+    for item in result.get("results", []):
+        if not isinstance(item, dict):
+            continue
+        title = item.get("title")
+        title = (
+            " ".join(escape_metadata(title).split())
+            if isinstance(title, str) and title.strip()
+            else "Untitled page"
+        )
+        date = item.get("publish_date")
+        date = " ".join(escape_metadata(date).split()) if isinstance(date, str) else ""
+        url = item.get("url")
+        url = escape_metadata(url.strip()) if isinstance(url, str) else ""
+        content = item.get("full_content") if full_content else None
+        if not isinstance(content, str) or not content.strip():
+            excerpts = item.get("excerpts")
+            content = "\n".join(value for value in excerpts if isinstance(value, str)) if isinstance(excerpts, list) else ""
+        content = drop_repeated_title(content, title)
+        content = clip(content, limit)
+        record = {"title": title, "url": url}
+        if date:
+            record["published_date"] = date
+        if content:
+            record["content"] = content
+        records.append(record)
+    errors: list[dict] = []
+    for error in result.get("errors") or []:
+        if not isinstance(error, dict):
+            continue
+        record = {
+            "type": escape_metadata(str(error.get("error_type") or "fetch error"))
+        }
+        status = http_status(error.get("http_status_code"))
+        if status is not None:
+            record["status"] = status
+        if isinstance(error.get("url"), str):
+            record["url"] = escape_metadata(error["url"].strip())
+        errors.append(record)
+    return records, errors
+
+
+def render(records: list[dict]) -> str:
+    blocks: list[str] = []
+    for record in records:
+        heading = f"# {record['title']}"
+        if record.get("published_date"):
+            heading += f" [{record['published_date']}]"
+        lines = [heading]
+        if record.get("url"):
+            lines.append(record["url"])
+        if record.get("content"):
+            lines.extend(("", record["content"]))
+        blocks.append("\n".join(lines))
+    return "\n\n".join(blocks) if blocks else "No content."
+
+
+def main() -> int:
+    args = parse_args()
+    limit = args.max_characters or (15_000 if args.full_content else 3_000)
+    arguments: dict = {
+        "urls": args.urls,
+        "full_content": args.full_content,
+        "allow_live_fetch": not args.cache_only,
+        "session_id": args.session_id or session_id(),
+    }
+    if args.objective:
+        arguments["objective"] = args.objective.strip()
+    if args.query:
+        arguments["search_queries"] = [query.strip() for query in args.query]
+    try:
+        result = payload(call_tool("web_fetch", arguments), "fetch")
+        records, errors = normalize(result, args.full_content, limit)
+    except ParallelError as error:
+        print(escape_metadata(scrub(str(error))), file=sys.stderr)
+        return 1
+    for error in result.get("errors") or []:
+        if isinstance(error, dict):
+            kind = escape_metadata(str(error.get("error_type") or "fetch error"))
+            status = http_status(error.get("http_status_code"))
+            print(f"parallel-fetch: {kind}" + (f" (HTTP {status})" if status else ""), file=sys.stderr)
+    if args.json:
+        print(json.dumps(
+            {
+                "provider": "parallel",
+                "operation": "fetch",
+                "results": records,
+                "errors": errors,
+            },
+            ensure_ascii=False,
+            separators=(",", ":"),
+        ))
+    else:
+        output = render(records)
+        print(output)
+    return 1 if errors else 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

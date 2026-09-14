@@ -8,6 +8,125 @@ const SEARCH_PATH = "/api/search.data";
 const CREDITS_PATH = "/api/credits/balance";
 const REQUEST_TIMEOUT_MS = 30_000;
 const RETRY_WAIT_CAP_MS = 10_000;
+export const CENSYS_CHALLENGE_TIMEOUT_MS = 20_000;
+export const CENSYS_READINESS_TIMEOUT_MS = 15_000;
+export const CENSYS_STABILIZATION_MS = 3_000;
+export const CENSYS_READY_TEXT = "Search Results";
+
+/** Detect a completed interactive login without exposing account data. */
+export async function isCensysAuthenticated(page: Page): Promise<boolean> {
+  if (!page.url().startsWith(`${CENSYS_ORIGIN}/`)) return false;
+  const { title, body } = await censysPageText(page);
+  if (isCensysChallenge(title, body)) return false;
+  // A cleared, hydrated account page is sufficient here. Requiring the
+  // credits fetch can keep the recovery window open while Cloudflare is
+  // still settling even though the interactive verification succeeded.
+  if (body.includes(CENSYS_READY_TEXT) && body.includes("Free Plan")) return true;
+  return page.evaluate(async () => {
+    try {
+      const response = await fetch("/api/credits/balance", { credentials: "include" });
+      return response.ok && (response.headers.get("content-type") ?? "").toLowerCase().includes("application/json");
+    } catch {
+      return false;
+    }
+  });
+}
+
+export async function selectCensysWorkPage<T extends { url(): string; title(): Promise<string> }>(
+  pages: readonly T[],
+): Promise<T | undefined> {
+  let fallback: T | undefined;
+  for (const page of [...pages].reverse()) {
+    let url: URL;
+    try {
+      url = new URL(page.url());
+    } catch {
+      continue;
+    }
+    if (url.origin !== CENSYS_ORIGIN || url.pathname !== "/search") continue;
+    fallback ??= page;
+    const title = await page.title().catch(() => "");
+    if (title !== "Just a moment...") return page;
+  }
+  return fallback;
+}
+
+export function isCensysChallenge(title: string, bodyText: string): boolean {
+  return title === "Just a moment..." || bodyText.includes("Performing security verification");
+}
+
+async function censysPageText(page: Page): Promise<{ title: string; body: string }> {
+  const title = await page.title().catch(() => "");
+  let body = "";
+  try {
+    const locator = (page as unknown as { locator?: (selector: string) => { innerText: () => Promise<string> } }).locator;
+    if (typeof locator === "function") {
+      body = await locator.call(page, "body").innerText().catch(() => "");
+    } else {
+      const evaluated = await page.evaluate("document.body ? document.body.innerText : ''").catch(() => "");
+      if (typeof evaluated === "string") body = evaluated;
+    }
+  } catch {
+    body = "";
+  }
+  return { title, body };
+}
+
+function censysPageClosed(page: Page): boolean {
+  try {
+    const isClosed = (page as unknown as { isClosed?: () => boolean }).isClosed;
+    return typeof isClosed === "function" ? isClosed.call(page) : false;
+  } catch {
+    return false;
+  }
+}
+
+export async function waitForCensysReady(
+  page: Page,
+  opts?: { challengeTimeoutMs?: number; readinessTimeoutMs?: number; stabilizationMs?: number; signal?: AbortSignal },
+): Promise<void> {
+  const challengeTimeout = opts?.challengeTimeoutMs ?? CENSYS_CHALLENGE_TIMEOUT_MS;
+  const readinessTimeout = opts?.readinessTimeoutMs ?? CENSYS_READINESS_TIMEOUT_MS;
+  const stabilization = opts?.stabilizationMs ?? CENSYS_STABILIZATION_MS;
+  const signal = opts?.signal;
+
+  const challengeDeadline = Date.now() + challengeTimeout;
+  for (;;) {
+    if (signal?.aborted) throw signal.reason;
+    if (censysPageClosed(page)) {
+      fail("CensysAuthError", "Censys browser page closed during Cloudflare verification; run headed login again");
+    }
+    const { title, body } = await censysPageText(page);
+    if (!isCensysChallenge(title, body)) break;
+    if (Date.now() >= challengeDeadline) {
+      fail("CensysAuthError", `Censys Cloudflare verification did not clear within ${challengeTimeout}ms (still "${title || "challenge"}"); run headed login again`);
+    }
+    await sleep(Math.min(250, Math.max(1, challengeDeadline - Date.now())), signal);
+  }
+
+  const readyDeadline = Date.now() + readinessTimeout;
+  for (;;) {
+    if (signal?.aborted) throw signal.reason;
+    if (censysPageClosed(page)) {
+      fail("CensysAuthError", "Censys browser page closed while waiting for app hydration; run headed login again");
+    }
+    const { title, body } = await censysPageText(page);
+    if (isCensysChallenge(title, body)) {
+      if (Date.now() >= readyDeadline) {
+        fail("CensysAuthError", `Censys Cloudflare verification did not clear within ${challengeTimeout + readinessTimeout}ms; run headed login again`);
+      }
+      await sleep(Math.min(250, Math.max(1, readyDeadline - Date.now())), signal);
+      continue;
+    }
+    if (body.includes(CENSYS_READY_TEXT) && (body.includes("Free Plan") || body.includes("Global Search Bar"))) break;
+    if (Date.now() >= readyDeadline) {
+      fail("CensysAuthError", `Censys app did not finish hydrating within ${readinessTimeout}ms (missing "${CENSYS_READY_TEXT}"); run headed login again`);
+    }
+    await sleep(Math.min(250, Math.max(1, readyDeadline - Date.now())), signal);
+  }
+
+  await sleep(stabilization, signal);
+}
 
 interface WireResponse {
   status: number;
@@ -196,14 +315,25 @@ export function normalizeCensysCredits(value: unknown): Record<string, Json> {
   const root = record(value, "Censys credits response must be an object");
   const creditBalance = record(root.creditBalance, "Censys credits creditBalance is missing");
   const balance = record(creditBalance.balance, "Censys credits balance is missing");
-  if (typeof balance.value !== "number" || !Number.isFinite(balance.value)) {
+  const numericValue = (raw: unknown): number | null => {
+    if (typeof raw === "number" && Number.isFinite(raw)) return raw;
+    if (typeof raw === "string" && /^\d+$/.test(raw)) {
+      const parsed = Number(raw);
+      if (Number.isSafeInteger(parsed)) return parsed;
+    }
+    return null;
+  };
+  const current = numericValue(balance.value);
+  if (current === null) {
     fail("CensysContractError", "Censys credits creditBalance.balance.value is missing or invalid");
   }
-  const initial = isRecord(creditBalance.initialBalance) ? creditBalance.initialBalance.value : 0;
-  const aggregations = isRecord(creditBalance.aggregations) ? creditBalance.aggregations : {};
+  const initial = numericValue(isRecord(creditBalance.initialBalance) ? creditBalance.initialBalance.value : null) ?? 0;
+  const aggregations = isRecord(root.aggregations)
+    ? root.aggregations
+    : isRecord(creditBalance.aggregations) ? creditBalance.aggregations : {};
   return {
-    balance: balance.value,
-    initialBalance: typeof initial === "number" && Number.isFinite(initial) ? initial : 0,
+    balance: current,
+    initialBalance: initial,
     nextExpiresAt: isRecord(creditBalance.nextExpiresAt) && typeof creditBalance.nextExpiresAt.value === "string"
       ? creditBalance.nextExpiresAt.value
       : null,
@@ -234,8 +364,22 @@ async function fetchWire(page: Page, url: string, timeoutMessage: string): Promi
   }, { requestUrl: url, timeoutMs: REQUEST_TIMEOUT_MS, timeoutText: timeoutMessage });
 }
 
+export function isTransientCensysBrowserError(error: unknown): boolean {
+  if (!(error instanceof Error)) return false;
+  return error.message.includes("TypeError: Failed to fetch")
+    || error.message.includes("Execution context was destroyed");
+}
+
 async function fetchWithRetry(page: Page, url: string, timeoutMessage: string, context: AdapterContext): Promise<FetchedResponse> {
-  const first = await fetchWire(page, url, timeoutMessage);
+  let first: WireResponse;
+  try {
+    first = await fetchWire(page, url, timeoutMessage);
+  } catch (error) {
+    if (!isTransientCensysBrowserError(error)) throw error;
+    await sleep(3_000, context.signal);
+    const second = await fetchWire(page, url, timeoutMessage);
+    return { ...second, attempts: 2, retryAfterMs: parseRetryAfter(second.retryAfter) };
+  }
   const firstRetry = parseRetryAfter(first.retryAfter);
   if (first.status !== 429) return { ...first, attempts: 1, retryAfterMs: firstRetry };
   await sleep(Math.min(firstRetry ?? 1_000, RETRY_WAIT_CAP_MS), context.signal);
@@ -274,32 +418,39 @@ function parseBody(body: string, label: string): unknown {
   }
 }
 
-async function ensureOrigin(page: Page): Promise<void> {
-  let origin = "";
+async function ensureOrigin(page: Page, context: AdapterContext): Promise<void> {
+  let current: URL | null = null;
   try {
-    origin = new URL(page.url()).origin;
+    current = new URL(page.url());
   } catch {
-    origin = "";
+    current = null;
   }
-  if (origin !== CENSYS_ORIGIN) {
+  if (current?.origin !== CENSYS_ORIGIN || current.pathname !== "/search") {
+    context.emit("censys_navigation_started", { url: `${CENSYS_ORIGIN}/search` });
     await page.goto(`${CENSYS_ORIGIN}/search`, { waitUntil: "domcontentloaded", timeout: REQUEST_TIMEOUT_MS });
+    context.emit("censys_navigation_completed", { url: page.url() });
+  } else {
+    context.emit("censys_page_reused", { url: page.url() });
+    await page.waitForLoadState("domcontentloaded", { timeout: REQUEST_TIMEOUT_MS });
   }
+  context.emit("censys_readiness_started");
+  await waitForCensysReady(page, { signal: context.signal });
+  context.emit("censys_readiness_completed", { url: page.url() });
 }
 
 async function withWorkPage<T>(context: AdapterContext, run: (page: Page) => Promise<T>): Promise<T> {
-  const shared = pageFor(context);
-  const work = await shared.context().newPage();
-  try {
-    return await run(work);
-  } finally {
-    await work.close().catch(() => undefined);
-  }
+  const pages = context.browserContext?.pages() ?? [];
+  const page = await selectCensysWorkPage(pages) ?? pageFor(context);
+  await Promise.allSettled(pages.filter((candidate) => candidate !== page).map((candidate) => candidate.close()));
+  return run(page);
 }
 
 async function runCredits(_args: Record<string, unknown>, context: AdapterContext): Promise<Json> {
   return withWorkPage(context, async (page) => {
-    await ensureOrigin(page);
+    await ensureOrigin(page, context);
+    context.emit("censys_request_started", { operation: "credits" });
     const result = await fetchWithRetry(page, `${CENSYS_ORIGIN}${CREDITS_PATH}`, "Censys credits request timed out", context);
+    context.emit("censys_request_completed", { operation: "credits", status: result.status, attempts: result.attempts });
     requireContract(result, "application/json", "Censys credits contract changed");
     return asJson({ ...normalizeCensysCredits(parseBody(result.body, "Censys credits response")), attempts: result.attempts });
   });
@@ -308,11 +459,13 @@ async function runCredits(_args: Record<string, unknown>, context: AdapterContex
 async function runSearch(args: Record<string, unknown>, context: AdapterContext): Promise<Json> {
   const query = textArg(args, "query");
   return withWorkPage(context, async (page) => {
-    await ensureOrigin(page);
+    await ensureOrigin(page, context);
     const url = new URL(SEARCH_PATH, CENSYS_ORIGIN);
     url.searchParams.set("q", query);
     url.searchParams.set("_routes", "routes/api.search");
+    context.emit("censys_request_started", { operation: "search" });
     const result = await fetchWithRetry(page, url.href, "Censys search request timed out", context);
+    context.emit("censys_request_completed", { operation: "search", status: result.status, attempts: result.attempts });
     requireContract(result, "text/x-script", "Censys search contract changed");
     return asJson({ query, ...normalizeCensysSearch(parseBody(result.body, "Censys search response")), attempts: result.attempts });
   });
@@ -322,18 +475,20 @@ export const censysAdapter: AdapterDefinition = {
   id: "censys-platform",
   version: 1,
   description: "Censys host, web property, and certificate search plus credit balance through an authenticated browser context",
-  hosts: ["censys.io", "platform.censys.io"],
+  hosts: ["censys.io", "platform.censys.io", "challenges.cloudflare.com"],
   capabilities: ["internet-search", "host-search", "web-property-search", "certificate-search", "account-credits"],
   auth: {
     loginUrl: `${CENSYS_ORIGIN}/search`,
-    domains: ["censys.io"],
-    browserOrigins: [CENSYS_ORIGIN],
+    domains: ["censys.io", "challenges.cloudflare.com"],
+    isAuthenticated: isCensysAuthenticated,
   },
   actions: {
     search: {
       description: "Search Censys hosts, web properties, and certificates with a Censys query",
       risk: "read",
       browser: "required",
+      allowServiceWorkers: true,
+      maxRequests: 500,
       args: {
         query: { type: "string", description: "Censys search query", required: true, valueHint: "query" },
       },
@@ -344,6 +499,8 @@ export const censysAdapter: AdapterDefinition = {
       description: "Return the authenticated Censys account credit balance and usage summary",
       risk: "read",
       browser: "required",
+      allowServiceWorkers: true,
+      maxRequests: 500,
       args: {},
       examples: ["credits"],
       run: runCredits,
