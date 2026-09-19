@@ -240,6 +240,76 @@ class PagecapAsyncTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(len(captures), 1)
         self.assertEqual(captures[0]["steps"], 0)
 
+    async def test_wait_until_ready_stable_with_idle_network(self):
+        class Frame:
+            async def evaluate(self, *_args, **_kwargs):
+                return {
+                    "url": "https://example.com/",
+                    "text": 50,
+                    "elements": 10,
+                    "links": 1,
+                    "media": 0,
+                    "selectorFound": False,
+                }
+
+        class Page:
+            frames = [Frame()]
+
+        result = await pagecap.wait_until_ready(
+            Page(),
+            pagecap.RequestTracker(),
+            pagecap.Timeline(capture_id="test-idle"),
+            selector=None,
+            min_chars=1,
+            quiet_ms=200,
+            timeout=10.0,
+        )
+        self.assertEqual(result.get("reason"), "content-and-rendering-quiet")
+
+    async def test_wait_until_ready_perpetual_requests_give_up_with_busy_reason(self):
+        class Frame:
+            async def evaluate(self, *_args, **_kwargs):
+                return {
+                    "url": "https://example.com/",
+                    "text": 50,
+                    "elements": 10,
+                    "links": 1,
+                    "media": 0,
+                    "selectorFound": False,
+                }
+
+        class Request:
+            resource_type = "fetch"
+            url = "https://telemetry.example.com/beacon"
+
+        class Page:
+            frames = [Frame()]
+
+        tracker = pagecap.RequestTracker()
+        tracker.started(Request())
+        timeline = pagecap.Timeline(capture_id="test-busy")
+        old_grace = pagecap.NETWORK_SETTLE_GRACE_S
+        pagecap.NETWORK_SETTLE_GRACE_S = 0.3
+        try:
+            result = await pagecap.wait_until_ready(
+                Page(),
+                tracker,
+                timeline,
+                selector=None,
+                min_chars=1,
+                quiet_ms=200,
+                timeout=30.0,
+            )
+        finally:
+            pagecap.NETWORK_SETTLE_GRACE_S = old_grace
+        self.assertEqual(result.get("reason"), "content-stable-network-busy")
+        self.assertLess(result.get("elapsed_ms", 30000), 10000)
+        completed = [e for e in timeline.events if e.get("event") == "readiness.completed"]
+        self.assertTrue(completed)
+        self.assertIn(
+            "https://telemetry.example.com/beacon", completed[-1].get("pending_urls", [])
+        )
+
     async def test_assert_selector_failure_raises(self):
         class Frame:
             async def query_selector(self, _selector):

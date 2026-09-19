@@ -65,12 +65,51 @@ MANAGED_ARTIFACT_FILES = {
     "manifest.json",
 }
 EVAL_TIMEOUT_SECONDS = 5.0
+# Max extra wait for network quiet once content is present and the DOM is
+# stable. Perpetual connections (analytics beacons, polling, keepalive)
+# would otherwise hold readiness until the full phase timeout.
+NETWORK_SETTLE_GRACE_S = 3.0
 DEFAULT_PROFILE_PATH = Path("~/.local/share/pagecap/profiles/default")
 DEFAULT_EXTENSION_PATH = Path("~/.local/share/pagecap/extensions/ubolite")
 
 
 class CaptureError(RuntimeError):
     pass
+
+
+# Phases printed to stderr even without --verbose, so a hung capture shows
+# where it is stuck. Every event is still recorded in manifest.json.
+PROGRESS_EVENTS = frozenset(
+    {
+        "capture.init",
+        "capture.started",
+        "deps.loading",
+        "deps.loaded",
+        "browser.starting",
+        "browser.started",
+        "browser.page-created",
+        "browser.closing",
+        "browser.closed",
+        "run.started",
+        "run.heartbeat",
+        "run.completed",
+        "navigation.started",
+        "navigation.completed",
+        "readiness.started",
+        "readiness.observed",
+        "readiness.completed",
+        "readiness.timeout",
+        "scroll.started",
+        "scroll.container",
+        "scroll.completed",
+        "scroll.stopped",
+        "html.capture-started",
+        "html.captured",
+        "artifacts.written",
+        "artifact.missing",
+        "capture.completed",
+    }
+)
 
 
 @dataclass
@@ -89,7 +128,7 @@ class Timeline:
             **data,
         }
         self.events.append(record)
-        if self.verbose:
+        if self.verbose or event in PROGRESS_EVENTS:
             details = " ".join(f"{key}={value!r}" for key, value in data.items())
             print(f"[{elapsed_ms / 1000:7.2f}s] {event} {details}".rstrip(), file=sys.stderr, flush=True)
 
@@ -112,6 +151,12 @@ class RequestTracker:
 
     def pending_urls(self, limit: int = 10) -> list[str]:
         return [url for _, url, _ in list(self.pending.values())[:limit]]
+
+    def pending_snapshot(self, now: float, limit: int = 10) -> list[dict[str, Any]]:
+        return [
+            {"url": url, "resource_type": resource_type, "age_ms": round((now - started) * 1000)}
+            for resource_type, url, started in list(self.pending.values())[:limit]
+        ]
 
 
 def pending_url_list(tracker: RequestTracker, limit: int = 10) -> list[str]:
@@ -160,7 +205,7 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--min-chars", type=int, help="Minimum rendered characters (default: 1 for markdown, 0 otherwise).")
     parser.add_argument("--viewport-width", type=int, default=1440, help="Viewport width in px (default: 1440).")
     parser.add_argument("--viewport-height", type=int, help="Viewport height in px (default: 12000 text-only, 900 otherwise).")
-    parser.add_argument("--verbose", action="store_true", help="Print timeline diagnostics to stderr.")
+    parser.add_argument("--verbose", action="store_true", help="Print all timeline events to stderr (progress events always print).")
     return parser
 
 
@@ -321,6 +366,9 @@ async def wait_until_ready(
     stable_since = started
     requests_idle_since: float | None = None
     first_content_at: float | None = None
+    stable_content_since: float | None = None
+    last_network_change = started
+    last_pending_ids: set[int] = set()
     last_signature: str | None = None
     last_reported_second = -1
     latest: dict[str, Any] = {}
@@ -366,6 +414,10 @@ async def wait_until_ready(
             requests_idle_since = requests_idle_since or now
         else:
             requests_idle_since = None
+        pending_ids = set(tracker.pending)
+        if pending_ids != last_pending_ids:
+            last_pending_ids = pending_ids
+            last_network_change = now
 
         content_ready = latest["selector_found"] if selector else latest["text_chars"] >= min_chars
         if content_ready:
@@ -374,6 +426,17 @@ async def wait_until_ready(
         elapsed = now - started
         stable_for = now - stable_since
         requests_idle_for = now - requests_idle_since if requests_idle_since else 0.0
+        content_stable = (
+            content_ready
+            and first_content_at is not None
+            and now - first_content_at >= content_hold
+            and stable_for * 1000 >= quiet_ms
+        )
+        if content_stable:
+            stable_content_since = stable_content_since or now
+        else:
+            stable_content_since = None
+
         second = int(elapsed)
         if second != last_reported_second:
             timeline.emit(
@@ -385,15 +448,20 @@ async def wait_until_ready(
             )
             last_reported_second = second
 
-        if (
-            content_ready
-            and first_content_at is not None
-            and now - first_content_at >= content_hold
-            and stable_for * 1000 >= quiet_ms
-            and requests_idle_for >= network_need
-        ):
+        if content_stable and requests_idle_for >= network_need:
             latest["reason"] = "content-and-rendering-quiet"
             latest["elapsed_ms"] = round(elapsed * 1000)
+            timeline.emit("readiness.completed", **latest)
+            return latest
+
+        if stable_content_since is not None and (
+            now - max(stable_content_since, last_network_change) >= NETWORK_SETTLE_GRACE_S
+        ):
+            latest["reason"] = "content-stable-network-busy"
+            latest["elapsed_ms"] = round(elapsed * 1000)
+            latest["pending_requests"] = tracker.count
+            latest["pending_urls"] = pending_url_list(tracker)
+            latest["pending"] = tracker.pending_snapshot(now)
             timeline.emit("readiness.completed", **latest)
             return latest
 
@@ -734,13 +802,16 @@ def write_artifacts(
 
 
 async def capture(args: argparse.Namespace) -> tuple[Path, str]:
+    timeline = Timeline(capture_id=uuid.uuid4().hex[:12], verbose=args.verbose)
+    timeline.emit("capture.init", url=args.url, preset=args.preset)
+    timeline.emit("deps.loading")
     from crawl4ai import AsyncWebCrawler, BrowserConfig, CacheMode, CrawlerRunConfig
 
+    timeline.emit("deps.loaded")
     emits = resolve_emits(args.preset, args.emit)
     output_dir = output_dir_for(args)
     prepare_output_dir(output_dir, args.overwrite)
-    capture_id = uuid.uuid4().hex[:12]
-    timeline = Timeline(capture_id=capture_id, verbose=args.verbose)
+    capture_id = timeline.capture_id
     tracker = RequestTracker()
     readiness: dict[str, Any] = {}
     scrolls: list[dict[str, Any]] = []
@@ -819,8 +890,10 @@ async def capture(args: argparse.Namespace) -> tuple[Path, str]:
     crawler = AsyncWebCrawler(config=browser_config)
     started = False
     try:
+        timeline.emit("browser.starting")
         await crawler.start()
         started = True
+        timeline.emit("browser.started")
         strategy = crawler.crawler_strategy
 
         async def on_page_context_created(page: Any, context: Any, **_: Any) -> Any:
@@ -883,10 +956,32 @@ async def capture(args: argparse.Namespace) -> tuple[Path, str]:
         strategy.set_hook("before_retrieve_html", before_retrieve_html)
         strategy.set_hook("before_return_html", before_return_html)
 
-        result = await crawler.arun(args.url, config=run_config)
+        async def run_with_heartbeat() -> Any:
+            task = asyncio.ensure_future(crawler.arun(args.url, config=run_config))
+            try:
+                run_started = time.monotonic()
+                while not task.done():
+                    try:
+                        await asyncio.wait_for(asyncio.shield(task), timeout=5.0)
+                    except asyncio.TimeoutError:
+                        timeline.emit(
+                            "run.heartbeat",
+                            phase="arun",
+                            elapsed_ms=round((time.monotonic() - run_started) * 1000),
+                        )
+                return await task
+            except asyncio.CancelledError:
+                task.cancel()
+                raise
+
+        timeline.emit("run.started")
+        result = await run_with_heartbeat()
+        timeline.emit("run.completed", success=getattr(result, "success", None))
     finally:
         if started:
+            timeline.emit("browser.closing")
             await crawler.close()
+            timeline.emit("browser.closed")
 
     if not result.success:
         raise CaptureError(result.error_message or "Crawl4AI reported an unsuccessful capture")

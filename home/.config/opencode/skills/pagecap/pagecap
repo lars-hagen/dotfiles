@@ -1,3 +1,6 @@
 #!/bin/sh
 set -eu
+# Immediate stderr feedback before `uv run` resolves deps, so a slow
+# environment sync does not look like a silent hang.
+printf 'pagecap: starting...\n' >&2
 exec uv run --script "$(dirname "$0")/pagecap.py" "$@"

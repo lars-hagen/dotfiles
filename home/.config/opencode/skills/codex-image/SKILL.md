@@ -14,7 +14,7 @@ Generate and edit images through the local CLIProxyAPI over your Codex login. Si
 
 ## Critical mental model
 
-This is a stateless image endpoint, not a chat. The prompt is a creative brief. Transport settings such as model, size, quality, background, and format belong in flags. Every call except `--dry-run` spends Codex quota. Run `--dry-run` before every new command shape, then remove it only after the printed plan matches the intent. For long prompts, use `--prompt-file`. Pair with visual-spec when an idea needs a concrete visual specification first.
+This is a stateless image endpoint, not a chat. The prompt is a creative brief. Transport settings such as model, size, quality, background, and format belong in flags. Every live call spends Codex quota. Use `--dry-run` for an unfamiliar command shape, multiple outputs, overwrite-sensitive work, or uncertain paths. Skip it for a straightforward command whose flags and destination are already clear; the CLI still validates before sending. For long prompts, use `--prompt-file`. Pair with visual-spec when an idea needs a concrete visual specification first.
 
 Models: `gpt-image-2.5-flare` (default, fast), `gpt-image-2.5-sunburst` (slower, tighter on edits), `gpt-image-2.5` (alias of flare), plus `gpt-image-2` and `gpt-image-1.5`. Anything else is rejected before quota is spent.
 
@@ -43,6 +43,8 @@ Feed the previous output back in. Repeat `--image` up to 16 inputs, optional `--
   --image ./assets/boat.png --out ./assets/boat-red.png
 ```
 
+Each `--image` value is one literal path. Quote paths containing spaces, commas, or shell characters and repeat the flag for multiple images. If the user says "latest image," discovery belongs to the agent: find recent plausible files, inspect the best candidate, and pass its explicit path. Ask only when multiple candidates remain genuinely ambiguous. The CLI deliberately does not guess what "latest" means.
+
 ## Flags worth knowing
 
 - `--quality`: default `medium`. Start there and escalate one step only on unmet need. `xhigh` and `max` need a 2.5 model.
@@ -51,7 +53,7 @@ Feed the previous output back in. Repeat `--image` up to 16 inputs, optional `--
 - The Codex-backed route may return different native dimensions even when the requested ratio is right, such as 1254x1254 for a square request. Preserve those native pixels by default. Use `--exact-size` only when delivery pixels matter; it resizes a matching-aspect result and refuses to distort a changed aspect.
 - `--background transparent` requires `--format png` or `webp` and no `--compression`. The helper reads the real alpha channel afterward and warns if transparency was not honored.
 - `--compression` 0-100 applies to jpeg/webp only.
-- `--dry-run` validates and prints the plan without spending quota. Use it before every new command shape.
+- `--dry-run` validates and prints the plan without spending quota. Use it when the command, paths, overwrite behavior, or output count is uncertain; it is not mandatory for routine one-shot work.
 - `--json` prints machine-readable metadata instead of human lines. Base64 is never printed.
 - Existing files are never overwritten without `--force`. Never add `--force` speculatively; use it only when the user authorized replacing that exact path.
 
@@ -72,14 +74,22 @@ Examples:
 - Weak: `password manager hero, glass UI panel, floating security icons`
 - Better: `one machined vault key catching polar light on wet stone, right aligned with the left half empty for HTML copy; no interface chrome, text, floating symbols, or decorative icons`
 
-## Reliable workflow
+## Choose the workflow
+
+### Fast path
+
+Use for simple comedic transformations, one-property edits, background changes, and other low-risk requests with one clear source and destination. Inspect the source, make one flare request at medium quality, inspect the result, and stop if it works. Add a dry run only when the command or paths are uncertain. Iterate only for a visible defect.
+
+### Design path
+
+Use for new branded assets, heroes, campaign graphics, typography, complex compositions, or work where one failed generation costs more than an extra review step.
 
 1. **Plan:** state one subject-specific visual concept, its focal element, hierarchy, palette, and what must stay quiet.
-2. **Validate:** run the intended command with `--dry-run`.
-3. **Draft:** flare at low quality, with `--aspect` chosen for the asset's destination, saved under `/tmp`.
+2. **Validate when useful:** dry-run an unfamiliar, multi-output, or overwrite-sensitive command.
+3. **Draft:** use flare at low quality, choose `--aspect` for the destination, and save under `/tmp`.
 4. **Critique:** read the image. Check the brief, composition, exact text, generic filler, malformed symbols, fake interface detail, and anything that should be removed.
-5. **Final:** fix conceptual problems in the prompt before raising quality. Do not rerun a weak composition unchanged at higher quality. Use medium or higher; switch to sunburst only after a clearer prompt still leaves rendering or edit-fidelity defects.
-6. **Iterate:** one change per edit call. Restate invariants every time, since repeated edits drift.
+5. **Final:** fix conceptual problems before raising quality. Do not rerun a weak composition unchanged at higher quality. Use medium or higher; switch to sunburst only after a clearer prompt still leaves rendering or edit-fidelity defects.
+6. **Iterate:** make one change per edit call and restate invariants, since repeated edits drift.
 
 ## Prompt schema
 

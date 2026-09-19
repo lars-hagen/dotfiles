@@ -337,7 +337,7 @@ USAGE img edit [OPTIONS] [PROMPT] --image FILE [--image FILE ...]
 
 OPTIONS
 ${SHARED_HELP}
-  --image FILE              Input image; repeatable or comma-separated (max 16).
+  --image FILE              Input image; repeat --image for each file (max 16).
   --mask FILE               Optional mask PNG.
   --input-fidelity F        high/low, gpt-image-1.5 only.`;
 
@@ -355,7 +355,7 @@ function oneOf(v: string, name: string, choices: readonly string[]): string {
 
 function toList(v: string | string[] | undefined): string[] {
   const arr = Array.isArray(v) ? v : v === undefined ? [] : [v];
-  return arr.flatMap((s) => String(s).split(",")).map((s) => s.trim()).filter(Boolean);
+  return arr.map(String);
 }
 
 type Parsed = ReturnType<typeof parseArgs>;

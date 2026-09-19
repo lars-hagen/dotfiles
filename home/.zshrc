@@ -390,3 +390,8 @@ export PATH="/Users/lars/.cap/bin:$PATH"
 # Added by LM Studio CLI (lms)
 export PATH="$PATH:/Users/lars/.lmstudio/bin"
 # End of LM Studio CLI section
+
+# QODER_DISPATCHER_PATH v1
+path=("$HOME/.qoder/entry" ${path:#"$HOME/.qoder/entry"})
+export PATH
+# END QODER_DISPATCHER_PATH v1
