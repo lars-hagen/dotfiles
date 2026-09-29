@@ -17,7 +17,7 @@ Deduplicate syntactic variants while preserving meaningful differences in method
 
 ## Operation record
 
-For each operation retain:
+For prioritized operations, use these fields to reason about the trust boundary; do not maintain a per-operation record by default. Retain the control and result only when they support a consequential mutation, material decision, or significant finding:
 
 ```text
 origin and transport
@@ -102,4 +102,4 @@ Map every parser in the request path. Compare edge and origin interpretation of 
 
 ## Tool output discipline
 
-Recon and scanners supply routes, fingerprints, and candidates. Promote a candidate through a direct differential, callback, state change, or reproduced authority gain. Preserve negative results when they eliminate an exact tuple; do not repeat them without new evidence.
+Recon and scanners supply routes, fingerprints, and candidates. Promote a candidate through a direct differential, callback, state change, or reproduced authority gain. Preserve a negative result only when it changes the next decision; do not repeat the same tuple without new evidence.

@@ -1,0 +1,9 @@
+---
+description: Send out Obi-Wan Hackerman to obliterate [domain].
+---
+
+Arguments: $ARGUMENTS
+
+Usage: `/obi-wan-hackerman example.com` or `/obi-wan-hackerman "Example Client" example.com`
+
+Read and follow the sibling `blackbox.md` command, passing these arguments unchanged. Resolve `blackbox.md` relative to the directory containing this command file (`commands/`), not the engagement folder. This is the same local bootstrap task; do not launch target testing or invoke a second slash command.

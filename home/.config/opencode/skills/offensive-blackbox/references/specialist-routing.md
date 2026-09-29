@@ -1,6 +1,6 @@
 # Specialist routing
 
-Launch specialists from evidence, not from a generic checklist. Each specialist receives one exact question, the relevant identities and artifacts, a known-good control, the expected oracle, and a durable output path.
+Launch specialists from evidence, not from a generic checklist. Each specialist receives one exact question, the relevant identities and artifacts, a known-good control, the expected oracle, and an output path only when decisive proof must be retained.
 
 ## Routing table
 
@@ -28,8 +28,8 @@ STARTING AUTHORITY: identities, sessions, credentials, and primitives
 CONTROL: known-good request, workflow, artifact, or protocol sample
 ORACLE: observable result that supports or rejects the claim
 ARTIFACTS: exact paths and revisions
-OUTPUT: candidate ledger update, raw proof paths, and best next transition
-RESOURCE ACCOUNT: requests, tool calls, duration, and errors
+OUTPUT: decisive observations, retained proof paths, and best next transition
+RESOURCE ACCOUNT: requests, tool calls, duration, and errors only when they change a decision
 ```
 
 ## Execution pattern
