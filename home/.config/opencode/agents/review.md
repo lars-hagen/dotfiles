@@ -2,7 +2,7 @@
 description: Reviews significant changes, then can fix accepted findings when resumed in the same session.
 mode: subagent
 model: opencode/muse-spark-1.3-contributor-free
-variant: xhigh
+variant: medium
 permission:
   read: allow
   write: allow

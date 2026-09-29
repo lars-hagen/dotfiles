@@ -21,6 +21,7 @@ RETRY_DISCIPLINE = (
     "and named entities in the brief. Return only URLs and claims directly supported by retrieved "
     "sources. Do not broaden, infer, synthesize unsupported candidates, or repeat the prior answer."
 )
+DEFAULT_MODEL = "gemini-3.7-flash-high"
 
 
 def parse_args() -> argparse.Namespace:
@@ -159,7 +160,7 @@ def main() -> int:
         print("OPENCODE_CLIPROXY_API_KEY is not set", file=sys.stderr)
         return 2
     base = os.environ.get("CLIPROXY_BASE_URL", "http://127.0.0.1:8317").rstrip("/")
-    model = os.environ.get("CLIPROXY_SEARCH_MODEL", "gemini-3.8-flash-high")
+    model = os.environ.get("CLIPROXY_SEARCH_MODEL", DEFAULT_MODEL)
     url = f"{base}/v1beta/models/{model}:generateContent"
     query = " ".join(args.brief) + OUTPUT_DISCIPLINE
     try:

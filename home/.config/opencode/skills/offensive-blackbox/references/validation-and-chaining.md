@@ -81,7 +81,7 @@ After every supported or confirmed edge:
 5. Correlate newly learned versions and configurations with the exploit-intelligence snapshot.
 6. Add semantic siblings of the confirmed defect.
 7. Rerank all paths by distance to the active mission's current terminal oracle.
-8. Validate the strongest resulting transition and continue the graph. Validation governs final claims, not continued exploration. Continue chaining while independent validation runs in parallel.
+8. Validate the strongest resulting transition and continue the graph within authorized scope. Validation governs final claims.
 
 High-value chain transitions include:
 

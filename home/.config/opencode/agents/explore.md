@@ -2,7 +2,7 @@
 description: Fast read-only discovery for files, symbols, references, codebase architecture, and online research. Specify "quick", "medium", or "very thorough".
 mode: subagent
 model: opencode/muse-spark-1.3-contributor-free
-variant: xhigh
+variant: medium
 permission:
   read: allow
   edit: deny

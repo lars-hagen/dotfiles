@@ -2,7 +2,7 @@
 description: General-purpose executor for logic, backend, and non-UI work (API routes, data processing, config, build scripts, refactors). Parent has decided the approach; this agent carries it out.
 mode: subagent
 model: opencode/muse-spark-1.3-contributor-free
-variant: xhigh
+variant: medium
 permission:
   write: allow
   read: allow

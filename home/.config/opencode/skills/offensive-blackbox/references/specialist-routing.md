@@ -43,7 +43,7 @@ RESOURCE ACCOUNT: requests, tool calls, duration, and errors
 
 ## Parallelism
 
-Parallelize independent surfaces, identities, or hypotheses. Serialize work that shares browser state, single-use tokens, mutable objects, or a timing-sensitive workflow. The coordinator owns canonical state, merges all newly exposed surface before assigning follow-up work, and redirects workers immediately when the operator changes the active mission.
+Parallelize independent surfaces, identities, or hypotheses. Serialize work that shares browser state, single-use tokens, mutable objects, or a timing-sensitive workflow. The coordinator owns canonical state, merges all newly exposed in-scope surface before assigning follow-up work, and redirects workers when the operator changes the active task, staying within the existing authorization and scope.
 
 Allocate more time to branches producing new authority or high-quality information. Park exact tuples that repeat the same control and result. Reopen them when identity, version, configuration, route, parser, or execution context changes.
 

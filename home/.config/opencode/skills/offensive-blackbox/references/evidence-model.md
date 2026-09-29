@@ -1,117 +1,19 @@
 # Evidence and continuation model
 
-Evidence exists to preserve momentum, prove causality, and let another agent resume without rediscovery. Use one append-only event stream, one candidate ledger, and content-addressed artifacts.
+Evidence exists to prove significant results and let another agent resume without rediscovery. Do not create an event stream, candidate ledger, or artifact for each attempt by default. Save only information that changes the next decision, records a material scope or authority change, or makes high-value impact reproducible.
 
-## Candidate record
+## Continuation
 
-```json
-{
-  "id": "H-001",
-  "state": "testing",
-  "mission_revision": 1,
-  "mission_relation": "authority transition advanced",
-  "target": "operation or service",
-  "identities": ["attacker", "victim"],
-  "class": "authorization",
-  "claim": "falsifiable one-line claim",
-  "starting_authority": "measured state",
-  "expected_authority": "predicted state",
-  "control": "artifact path",
-  "changed_variable": "one causal difference",
-  "oracle": "direct observable",
-  "observation": "raw fact",
-  "interpretation": "what the fact supports",
-  "evidence": ["artifact paths"],
-  "chain_dependencies": [],
-  "new_surface": [],
-  "next_action": "one exact experiment",
-  "requests": 0,
-  "tool_calls": 0,
-  "duration_ms": 0
-}
-```
+Keep `STATE.md` to one screen: current objective and observable success condition, confirmed access or impact, a blocker if material, and one next action. Link to a finding or raw proof instead of copying it. Update after a material change or handoff; replace obsolete status and next actions, but retain independent historical proof. On resume, check the actual target state before repeating an interrupted mutation, exploit, or persistence step. Rediscover only what changed.
 
-## Event record
-
-```json
-{
-  "schema": "offensive-event/v1",
-  "run_id": "R-001",
-  "candidate_id": "H-001",
-  "mission_revision": 1,
-  "utc": "RFC3339",
-  "monotonic_ns": 0,
-  "actor": "coordinator-or-worker",
-  "stage": "capture|discover|attack|validate|chain",
-  "action": "exact request, command, or workflow step",
-  "expected": "predicted observable",
-  "observed": "raw result",
-  "interpretation": "separate causal claim",
-  "artifact_sha256": [],
-  "previous_event_sha256": ""
-}
-```
-
-Corrections append a new event referring to the prior event. They do not overwrite raw history.
+Do not maintain manual per-attempt events or an exhaustive candidate matrix. For a long-running, expensive, or one-shot action whose failure would be hard to diagnose, emit bounded operational events at critical stages if needed to make the next run decisive; that is runtime instrumentation, not a prose ledger. Preserve those logs only when they explain a material result.
 
 ## Artifact handling
 
-Retain complete decisive material:
+For a significant finding or observation expensive to reproduce, save the exact command, request, or workflow and its required identity, target, configuration, and starting state. Keep the smallest direct proof of the result: the relevant response, state readback, tool activity, or callback. Save full raw bodies, traces, versions, timestamps, secrets, or hashes only when they are needed to establish causality, provenance, or reproducibility. Keep sensitive proof local with restricted permissions; do not copy it into summaries. Routine commands and failed attempts need no files. If the only evidence is incomplete, name the gap without inventing a result.
 
-- Raw requests and responses, including headers and bodies.
-- Browser storage, cookies, tokens, scripts, source maps, screenshots, traces, and transport captures.
-- Commands, stdout, stderr, exit codes, versions, duration, and environment details.
-- Files, database output, process output, callback records, and state-readback evidence.
-- Exact credentials, secrets, keys, and signed values in lossless local artifacts with restrictive filesystem permissions.
-- Public advisory, template, and PoC revisions used during exploitation.
+## Finding and report
 
-Large bodies and binaries live in artifact files referenced by digest. Keep exact values in the evidence store; concise reports point to those artifacts instead of copying large material. Incomplete evidence never blocks exploration or chaining. Preserve best available material, identify what is missing, and continue.
+In `findings/<id>.md`, write only the impact, required starting state, exact reproduction call or workflow, direct proof and evidence path, and any limitation or cleanup status that changes the claim. Reproduce independently before asserting impact. If an action could be harmful to replay, state the prerequisites and guard instead of making the report an auto-running exploit. Report critical and high-impact findings and lower-severity primitives that materially enable them; omit disconnected scanner leads and speculative severity.
 
-## Continuation state
-
-Persist after every meaningful transition:
-
-```text
-active mission, revision history, and current terminal oracle
-current identities and access
-confirmed authority graph
-candidate priority queue
-tested exact tuples
-available credentials and artifact paths
-browser and protocol session references
-newly exposed routes, hosts, and services
-last successful action
-next highest-value action
-resource use and tool failures
-```
-
-On resume, replay the last decisive control, verify current state, and continue from the queue. Rebuild discovery only where observed drift invalidates prior evidence.
-
-## Finding record
-
-```text
-TITLE: owner-facing impact
-CLASS: precise vulnerability class
-START: required identity and state
-TRANSITION: authority gained
-IMPACT: demonstrated terminal effect
-CALL: exact request, command, or workflow
-PROOF: direct observable and artifact paths
-CHAIN: preceding and following authority edges
-CONFIDENCE: confirmed or flaky with frequency
-```
-
-Final reporting contains critical and high-impact findings, mission-relevant chains, and lower-severity primitives that enabled those chains. Scanner-only leads and disconnected informational observations remain in the ledger rather than the final findings.
-
-## Final package
-
-Return:
-
-1. Latest mission revision, result, and terminal proof.
-2. Exact reproduction from starting state.
-3. Complete authority chain.
-4. Current identities, credentials, execution, persistence, data, and control.
-5. Finding records and evidence index.
-6. Candidate dispositions and tested tuples.
-7. Coverage by identity, operation, transport, and specialist family.
-8. Highest-value continuation queue.
+At handoff or final report, give the current result, exact reproduction, decisive proof, material access and cleanup state, and the next action if work continues. When asked what remains untried, or when a gap changes a final claim, distinguish the relevant attempted, untested, and blocked paths; do not generate a coverage matrix by default. Write no filler or repeated history.
