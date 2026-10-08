@@ -1,11 +1,10 @@
 ---
 name: scaffolder
 description: >-
-  Scaffold and extend Bun projects using focused recipes: tiny scripts, Citty
-  CLIs, Vite React web apps, and full-stack Bun plus Vite apps. Includes the
-  canonical terminal facade, opt-in tslog diagnostics, Clack 1.x workflows,
-  Vite browser-console forwarding, stock shadcn components, and the Tiesen
-  Orange theme. Use when
+  Scaffold and extend Bun and Python CLIs with Signal: intentional output,
+  aligned help, flag-first interaction, visible lifecycle logs, verbose
+  diagnostics, and bounded file logging. Also covers Vite React web apps,
+  full-stack Bun apps, stock shadcn components, and the Tiesen Orange theme. Use when
   starting a project, standardizing its developer experience, or adding one of
   these stacks to an existing project.
 ---
@@ -18,21 +17,22 @@ Choose one recipe, then load only its referenced file. Do not install the union 
 
 | Request | Read | Default stack |
 | --- | --- | --- |
-| One command or automation script | [references/cli.md](references/cli.md) | Bun `parseArgs`, stable plain output, opt-in diagnostics when needed |
-| CLI with help, validation, or subcommands | [references/cli.md](references/cli.md) | Bun, Citty, one terminal facade, Clack 1.x workflows |
+| Bun or Python command, script, or CLI | [references/cli.md](references/cli.md), then [references/signal.md](references/signal.md) | Native parser, small local output/logger helpers; prompts only when needed |
+| Existing Citty CLI or a command tree | CLI recipe plus [references/citty.md](references/citty.md) | Citty command definitions, the same Signal helpers |
 | Browser-only app or UI prototype | [references/web.md](references/web.md) | Bun, Vite, React, Tailwind, stock shadcn |
-| Bun server plus browser app | Both recipe files | CLI logging plus web stack and browser-log forwarding |
+| Bun server plus browser app | [references/web.md](references/web.md) | Bun server logging plus web stack and browser-log forwarding; not the CLI file sink |
 | Unsure which shape fits | [references/selection-guide.md](references/selection-guide.md) | Start with the smallest shape that meets the current request |
-
-For advanced Citty command composition, also read [references/citty.md](references/citty.md).
 
 ## Canonical assets
 
 | Asset | Use |
 | --- | --- |
-| [assets/cli/terminal.ts](assets/cli/terminal.ts) | Single terminal-output facade with TTY, color, help, workflow, and prompt handling |
-| [assets/cli/check-terminal-output.ts](assets/cli/check-terminal-output.ts) | Enforce that user-facing terminal writes stay in the facade |
-| [assets/logging/logger.ts](assets/logging/logger.ts) | Opt-in tslog diagnostic timeline |
+| [assets/cli/terminal.ts](assets/cli/terminal.ts), [terminal.py](assets/cli/terminal.py) | Signal results, aligned help, reports, tables, color and stream handling |
+| [assets/cli/logger.ts](assets/cli/logger.ts), [logger.py](assets/cli/logger.py) | Visible stages, verbose details, bounded JSONL files, shared run ids |
+| [assets/cli/parseargs.ts](assets/cli/parseargs.ts), [argparse_cli.py](assets/cli/argparse_cli.py) | Executable native-parser Bun and Python baselines |
+| [assets/cli/signal.test.ts](assets/cli/signal.test.ts), [test_signal.py](assets/cli/test_signal.py) | Output and diagnostic contract tests |
+| [assets/cli/test_argparse_cli.py](assets/cli/test_argparse_cli.py) | Python entry-point contracts |
+| [assets/logging/logger.ts](assets/logging/logger.ts) | Existing server-only tslog diagnostic asset; not the CLI baseline |
 | [assets/web/vite-browser-logger.ts](assets/web/vite-browser-logger.ts) | Route Vite and forwarded browser logs through the timeline logger |
 | [assets/web/tiesen-orange.css](assets/web/tiesen-orange.css) | Complete light and dark shadcn theme |
 
@@ -40,15 +40,15 @@ Copy assets into the project instead of rewriting them from memory. Inspect an e
 
 ## Shared defaults
 
-1. Bun owns package installation and scripts.
-2. Citty is the normal CLI parser. Use `node:util.parseArgs` only for a tiny command with no generated help or subcommands.
-3. A terminal facade owns normal CLI output. Keep stdout useful for results, stderr for errors, and redirected output stable and free of ANSI.
-4. `@clack/prompts` 1.x owns human workflows and interactive input. Prompt only for values missing from flags and always handle cancellation.
-5. tslog is opt-in operational diagnostics, not the normal command UI. Create child loggers with a stable `name`, use stable event names, and pass structured context separately.
+1. Bun owns JavaScript package installation and scripts. Python uses its existing project tooling.
+2. Prefer native `node:util.parseArgs` or Python `argparse`. Citty is optional for command trees or existing projects; output is parser-independent.
+3. Follow Signal. stdout holds results; stderr holds status, progress, diagnostics, warnings, and errors. Color, layout, and interaction are separate decisions.
+4. Flags first. Prompt only for missing values, check interactivity, and handle cancellation before writes. No mandatory workflow ceremony.
+5. Meaningful lifecycle events are visible by default. Verbose adds detail; file logging retains all levels independently. Long-running/background or expensive commands retain bounded diagnostics by default.
 6. Browser code uses `console.warn` and `console.error` with a stable `[scope]` prefix. Vite forwards these into tslog during development.
 7. Use stock shadcn components. Theme them through semantic CSS tokens rather than editing generated component files.
 8. Add only dependencies and components used by the selected scaffold.
-9. Keep failures visible. Log process, network, persistence, retry, and consequential branch boundaries with outcome and duration.
+9. Keep failures visible. Record process, network, persistence, retry, and consequential branch boundaries with outcome, duration, and a shared run id. Craft human messages at the call site, not through a generic event-to-prose framework.
 
 ## Workflow
 

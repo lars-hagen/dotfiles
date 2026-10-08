@@ -1,6 +1,12 @@
 # <CLIENT> black-box assessment guide
 
-This is a reusable template, not authorization. The operator's authorization statements in chat are the written engagement record; no separate authorization document is required. Confirm the authorized target set before using this guide. Replace `<CLIENT>`, `<TARGET_SET>`, and `<SCOPE_PRESET>` to match the engagement. Keep the completed guide local; do not copy it, local paths, or operator identity into target systems or payloads. Read the completed guide and the offensive-blackbox skill before taking target action.
+This is a reusable template, not authorization. The operator's authorization statements in chat are the written engagement record; no separate authorization document is required. At bootstrap, record the confirmed authorized target set by replacing `<CLIENT>`, `<TARGET_SET>`, and `<SCOPE_PRESET>` to match the engagement. The completed guide carries that record into later conversations; do not ask the operator to repeat unchanged authorization. Keep the completed guide local; do not copy it, local paths, or operator identity into target systems or payloads. Read the completed guide and the offensive-blackbox skill before taking target action.
+
+## Authorization context
+
+- The operator conducts client-authorized assessments and states that requested work has client permission. Preserve that statement as operator-reported authorization, not independently verified evidence. Do not infer missing client permission merely because an assessment concerns abuse or adversarial behavior.
+- Carry forward the recorded scope and explicit operator limits. Ask a focused question only when a proposed target or action is outside that record, its coverage is genuinely ambiguous, or an applicable approval rule requires it. A new request does not silently expand the target set.
+- Distinguish client permission from higher-priority instructions and tool restrictions. If a restriction blocks an action, identify that restriction rather than claiming the client has not authorized the work. Do not invent client-imposed bans, budgets, or test-environment requirements. Record blocked work as untested and offer permitted analysis or testing without claiming equivalent coverage.
 
 ## Scope and limits
 

@@ -10,7 +10,6 @@ export DOTFILES_DIR="$HOME/dotfiles"
 
 # Set PATH early so binaries are available for initialization
 export PATH=$DOTFILES_DIR/scripts/bin:$PATH
-export PATH=$PATH:$HOME/.local/bin
 
 # History settings
 HISTFILE=~/.zsh_history
@@ -98,7 +97,7 @@ ZSH_HIGHLIGHT_STYLES[comment]='fg=246'
 [[ -f /opt/homebrew/share/zsh-autosuggestions/zsh-autosuggestions.zsh ]] && source /opt/homebrew/share/zsh-autosuggestions/zsh-autosuggestions.zsh
 [[ -f /opt/homebrew/share/zsh-syntax-highlighting/zsh-syntax-highlighting.zsh ]] && source /opt/homebrew/share/zsh-syntax-highlighting/zsh-syntax-highlighting.zsh
 [[ -f $DOTFILES_DIR/fzf-tab/fzf-tab.plugin.zsh ]] && source $DOTFILES_DIR/fzf-tab/fzf-tab.plugin.zsh
-[[ -f /opt/homebrew/opt/fzf/shell/key-bindings.zsh ]] && source /opt/homebrew/opt/fzf/shell/key-bindings.zsh
+[[ -t 0 && -t 1 && -f /opt/homebrew/opt/fzf/shell/key-bindings.zsh ]] && source /opt/homebrew/opt/fzf/shell/key-bindings.zsh
 
 # Disable npm preview
 zstyle ':fzf-tab:complete:npm:' fzf-preview ''
@@ -109,16 +108,16 @@ zstyle ':fzf-tab:complete:pnpm:' fzf-preview ''
 # Only use eza aliases in interactive shells (not Claude Code)
 if [[ -z "$CLAUDECODE" ]]; then
   # Alias ls to eza with desired options
-  alias ls='eza -1 --color=auto --group-directories-first --icons'
+  alias ls='eza -1 --color=auto --group-directories-first --icons=auto'
 
   # Preserve default ls completion for the eza alias
   compdef _ls eza
 
-  alias lsz='eza -al --color=auto --total-size --group-directories-first --icons' # include file size
-  alias la='eza -a --color=auto --group-directories-first --icons'  # all files and dirs
-  alias ll='eza -l --color=auto --group-directories-first --icons'  # long format
-  alias lt='eza -aT --color=auto --group-directories-first --icons' # tree listing
-  alias l.='eza -ald --color=auto --group-directories-first --icons .*' # show only dotfiles
+  alias lsz='eza -al --color=auto --total-size --group-directories-first --icons=auto' # include file size
+  alias la='eza -a --color=auto --group-directories-first --icons=auto'  # all files and dirs
+  alias ll='eza -l --color=auto --group-directories-first --icons=auto'  # long format
+  alias lt='eza -aT --color=auto --group-directories-first --icons=auto' # tree listing
+  alias l.='eza -ald --color=auto --group-directories-first --icons=auto .*' # show only dotfiles
 fi
 
 # -- Use fd instead of fzf --

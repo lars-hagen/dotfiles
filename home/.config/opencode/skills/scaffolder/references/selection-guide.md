@@ -1,25 +1,26 @@
 # Scaffold selection guide
 
-Choose based on behavior, not expected future size.
+Choose based on behavior needed now, not expected future size.
 
-| Need now | Shape | Dependencies |
+| Need | Shape | Added runtime dependencies |
 | --- | --- | --- |
-| A few flags and one action | Bun script | None, or `tslog` for operational work |
-| Generated help or argument validation | Bun CLI | `citty`, `tslog` |
-| Subcommands | Bun CLI | `citty`, `tslog` |
-| Text, confirm, select, or multiselect input | Interactive Bun CLI | `citty`, `tslog`, `@clack/prompts` 1.x |
-| Browser interface | Web | Vite, React, Tailwind, required shadcn packages |
-| Browser interface backed by local APIs | Full stack | Web stack plus Bun server and `tslog` |
+| One action, flags, aligned help, reports, diagnostics | Bun `parseArgs` or Python `argparse` with Signal helpers | None |
+| Command tree or an existing Citty project | Bun CLI with Signal output | Citty when used |
+| Secret or basic text input | Interactive CLI | Bun: Clack when used; Python: standard library |
+| Selection or navigation | Interactive CLI | Established prompt library, only when needed and approved |
+| Browser interface | Web | Vite, React, Tailwind, rendered shadcn components |
+| Browser interface backed by local APIs | Full stack | Web stack plus Bun server |
 
 ## Boundaries
 
-- Do not add Citty to a one-command script solely for consistency.
-- Do not add Clack when every input can be expressed as a flag.
-- Do not add tslog to browser bundles. Browser code logs to `console`; Vite can forward development warnings and errors to the server logger.
-- Do not add a Bun server to a static browser app.
-- Do not install every shadcn component. Add only those rendered by the requested interface.
-- Lazy Citty subcommands defer module evaluation but do not reduce a `bun build --compile` binary.
+- Help does not require Citty. Do not add a parser just to get consistent formatting.
+- Do not add a prompt library when all inputs come from flags.
+- No extra logger package is needed for the CLI baseline.
+- Browser code uses native console methods. Do not bundle filesystem logging helpers into browser code.
+- Do not add a Bun server to a static app or install unused shadcn components.
+- Do not scaffold a TUI for a CLI that needs a report and a prompt.
+- No installer, registry, plugin system, or shared cross-language runtime is needed to copy a few tested assets.
 
 ## Upgrade path
 
-A script becomes a Citty CLI when it needs generated help, validation, or subcommands. A web app becomes full stack when it needs secrets, durable state, server-side APIs, or background work. Make that boundary explicit rather than hiding server behavior in Vite plugins.
+Extend the same local output helper when a concrete output pattern recurs. A web app becomes full stack when it needs secrets, durable state, server-side APIs, or background work. A CLI becomes a TUI only when persistent interactive navigation is a real requirement.

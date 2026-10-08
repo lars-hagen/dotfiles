@@ -294,9 +294,25 @@ To drive a browser you already have open (logged-in sessions, your real profile)
 it. Chrome 144+ (and Brave) can expose CDP from `chrome://inspect/#remote-debugging` without
 a special launch command. In this mode Playwright's HTTP discovery (`attach --cdp=http://...`)
 404s, because the browser does not serve `/json/version`. Do NOT use the HTTP endpoint for a
-browser the user already has open. Instead, run this exact recipe (uses the browser's
-`DevToolsActivePort` file, no extra dependency). The `echo` prints the resolved values so you
+browser in this `chrome://inspect` mode. The recipe below uses the browser's
+`DevToolsActivePort` file without extra dependencies. Its `echo` prints the resolved values so you
 can see the read worked before attaching:
+
+First check whether Brave was launched with an explicit `--remote-debugging-port`. In that
+mode `DevToolsActivePort` can contain an old port even while Brave is running. For example,
+when the live Brave process specifies port 9223, confirm the listener and fetch its current
+browser WebSocket URL before attaching:
+
+```bash
+lsof -nP -iTCP:9223 -sTCP:LISTEN
+BROWSER_WS="$(curl -fsS --max-time 5 http://127.0.0.1:9223/json/version | python3 -c 'import json,sys; print(json.load(sys.stdin)["webSocketDebuggerUrl"])')"
+playwright-cli -s=brave attach --cdp="$BROWSER_WS"
+```
+
+Replace 9223 with the port in the live Brave process arguments if different. A high port
+number alone is not an error; a refused connection or a missing listener is. Use the
+`DevToolsActivePort` recipe below for Brave's `chrome://inspect` mode when the live process
+does not expose a working explicit debug port:
 
 ```bash
 # Brave
