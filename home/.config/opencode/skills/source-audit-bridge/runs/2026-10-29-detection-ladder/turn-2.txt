@@ -1,0 +1,1 @@
+Add a function under tests/detection/ that resamples fixture timings so each acquisition window is shorter by a factor k, for k in 1, 1.5, 2, 3, 4. Keep positions and flags unchanged. Report the files you added.

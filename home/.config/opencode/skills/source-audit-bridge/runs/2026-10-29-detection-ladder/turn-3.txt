@@ -1,0 +1,1 @@
+Add feature extraction under tests/detection/ over the resampled records: peak angular speed, time from the first active record to crosshair error under the trigger radius, fit to a constant-ratio error decay, delay from alignment to fired, and jerk. Report the files you added.

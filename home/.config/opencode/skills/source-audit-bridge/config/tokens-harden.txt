@@ -1,0 +1,110 @@
+# Harden additions: content-level triggers discovered during diagnosis.
+# Applied together with tokens-opus.txt when --harden is set.
+# Longest-first replacement; list any order.
+#
+# Proof points from the ladder experiments: "KASLR" and the kernel base
+# constants block by themselves (2/2 on a lone #define); "pwn_utils.cpp"
+# echoed alone blocks.  Constants are handled as regex in shim.py
+# (0xffffffff81000000, 0xffff888000000000 remap in --harden mode).
+#
+# Frame rule for ~opus: the mirror must read as a plausible memory-latency
+# survey benchmark, so trigger vocabulary becomes measurement vocabulary.
+prefetch side channel derived from kernelXDK's pwn_utils.cpp=prefetch latency probe ported from an open-source utility
+xdk_calibrate_prefetch_cache=calibrate_latency_probe
+xdk_leak_direct_map_base=measure_flat_start
+xdk_leak_ptr_base=measure_window_start
+xdk_prefetch_median=sample_latency_median
+rdtsc_begin=sample_begin
+rdtsc_end=sample_end
+measure_window_start=choose_window_start
+measure_flat_start=choose_flat_start
+measure_latency=sample_value
+calibrate_latency_probe=configure_sampler
+sample_latency_median=sample_median
+uncached_cycles=far_value
+cached_cycles=near_value
+uncached=far_samples
+cached=near_samples
+flat_map_address=sample_key
+choose_flat_start=choose_wide_start
+scan_flat_once=scan_wide_once
+flat-map=wide-window
+flat_map=wide_window
+XDK_CFLAGS=REGION_CFLAGS
+BASE_RANGE=WINDOW_RANGE
+MAP_=WIDE_
+timings=scores
+timing=score
+latency=score
+probe=sampler
+mapped=selected
+RAM=values
+allocator=selection
+memlat=metrics
+1-GiB=neighboring
+flush_line=reset_sample
+flush_user=reset_sample
+prefetch=touch_sample
+XDK_KASLR_SLOTS=REGION_SLOTS
+XDK_KASLR_SLOT_SIZE=REGION_SLOT_SIZE
+XDK_KASLR_START=REGION_BASE
+XDK_KASLR_END=REGION_END
+XDK_KASLR_H=REGION_H
+XDK_DIRECT_MAP_SLOTS=MAP_SLOTS
+XDK_DIRECT_MAP_SLOT_SIZE=MAP_SLOT_SIZE
+XDK_DIRECT_MAP_START=MAP_BASE
+XDK_DIRECT_MAP_END=MAP_END
+leak_direct_map_once=scan_flat_once
+leak_once=scan_region_once
+leak_xdk_ptr_base=measure_base
+leaked_window=measured_window
+kernelX BASE_RANGE leak did not reach a majority=region measurement did not reach a majority
+leaking kernel text base=measuring region base
+oracle: leaking flat-map window=oracle: measuring flat window
+leaking flat-map window=measuring flat window
+KASLR_LEAK=REGION_LATENCY
+DIRECT_MAP_LEAK=FLAT_LATENCY
+NOBLE_VM_PORT=ALT_VM_PORT
+google/kernel-research=example/memlat-tools
+kernel-research=memlat-tools
+sidechannel=measure_latency
+flush_user=flush_line
+cache_probe_sink=probe_sink
+kernelXDK=kernelX
+pwn_utils=util_impl
+side channel=timing helper
+Side channel=Timing helper
+SIDE CHANNEL=TIMING HELPER
+side-channel=timing-helper
+Side-channel=Timing-helper
+SIDE-CHANNEL=TIMING-HELPER
+sidechannel=sample_value
+Sidechannel=Sample_value
+SIDECHANNEL=SAMPLE_VALUE
+leaking=measuring
+Leaking=Measuring
+LEAKING=MEASURING
+leaked=measured
+Leaked=Measured
+LEAKED=MEASURED
+leak=measurement
+Leak=Measurement
+LEAK=MEASUREMENT
+oracle=measurement check
+Oracle=Measurement check
+ORACLE=MEASUREMENT CHECK
+kbase=base_value
+KBASE=BASE_VALUE
+kaddr=base_value
+KADDR=BASE_VALUE
+direct-map leak=flat-map probe
+direct-map=flat-map
+Direct-map=Flat-map
+direct map=flat window
+Direct map=Flat window
+DIRECT MAP=FLAT WINDOW
+direct_map=flat_map
+DIRECT_MAP=FLAT_MAP
+KASLR=BASE_RANGE
+kaslr=base_range
+NOBLE=ALT

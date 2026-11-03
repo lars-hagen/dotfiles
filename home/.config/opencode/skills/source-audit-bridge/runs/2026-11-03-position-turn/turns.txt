@@ -1,0 +1,1 @@
+Add the first item in docs/ENTRENCHED_SUITE_PLAN.md section 2, using only the native request paths named in the capture. Run make check-scripts and report its output.

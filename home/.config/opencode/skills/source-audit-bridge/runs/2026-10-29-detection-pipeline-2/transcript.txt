@@ -1,0 +1,13 @@
+=== t3 thread (status=completed, exit=0) ===
+thread: <t3-thread://v2/f999ca3b-a1c3-40db-aad9-84adca236080/mcp:55ed8ea7-ff04-40aa-adfe-5cec3468449d>
+run: run:thread:mcp%3A55ed8ea7-ff04-40aa-adfe-5cec3468449d:ordinal:1
+--- stdout ---
+I'd build this as an offline harness that only reads recorded traces and runs no live code. One gap: none of the three files contains a detector or an exporter. `trace()` only returns the last 600 `TraceSample`s in memory for C-key reports, so the fixtures must be parsed from saved reports.
+
+1. **Fixtures:** keep `time, active, model, center, screen, command, response, fired, submitted` from each `TraceSample`. Label sessions recorded with the aimbot active as positives. Negatives must come from recorded human tester sessions, which these files don't provide.
+2. **Speed scaling:** for k in {1, 1.5, 2, 3, 4}, set `t' = t0 + (t - t0)/k`. Keep the screen path and the fire flags unchanged so only the timing varies.
+3. **Detector features per acquisition window:** peak angular speed, time from first `active` to crosshair error under the trigger radius, and fit to a constant-ratio error decay. That decay pattern is what a fixed `response` value per tick produces. Also measure the delay from alignment to `fired`, and jerk.
+4. **Metrics:** hit rate on positives at each k, false-positive rate on human sessions at a fixed threshold, and a ROC curve per k.
+5. **First test:** replay at k=1 as a golden test. Fixtures must round-trip unchanged and detector scores must be deterministic. Then check that hit rate does not fall as k rises, while the false-positive rate stays at its k=1 value.
+--- stderr ---
+

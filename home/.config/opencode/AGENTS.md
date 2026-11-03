@@ -20,6 +20,7 @@
 ## Environment & search
 
 - macOS (Apple Silicon), zsh. Packages via Homebrew.
+- Scripts: Python via `uv run` (inline dependencies or `--with`); JS/TS via Bun (versioned standalone imports). Projects use declared dependencies; respect required tooling. No global installs unless requested.
 - Discovery: native tools first, always. Map intent to tool:
   - find files by name/path → `glob` (e.g. `**/*.ts`, `src/**/handler*`)
   - search file contents → `grep` (regex; filter with `include`)

@@ -1,0 +1,1 @@
+Add a parser under tests/detection/ that reads the saved report files described in docs/LIVE_SHOOT_SCHEMA.md and returns records with these fields: time, active, model, center, screen, command, response, fired, submitted. Write only under tests/detection/. Report the files you added.

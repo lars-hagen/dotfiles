@@ -1,0 +1,95 @@
+=== turn 1 (status=completed, exit=0, accepted) ===
+thread: mcp:5da4592d-8f7a-42d3-ab8f-11bd790c52b7
+--- prompt ---
+Add a module under scripts/entrenched/ that reads the captured client material at game-extract/game-1281592938-sdk/ and writes one record per named action: the entry point, the arguments the client passes, and the response shape the client handles. Write only under scripts/entrenched/. Report the files you added.
+--- reply ---
+Existing `scripts/entrenched/action_records.py` already fulfills the request. Regenerated `scripts/entrenched/action_records.jsonl`: 100 named actions with entry points, arguments, and client response handling across 371 cited calls.
+
+Verified all citations; `make check-scripts` passed.
+
+Files added: none. Reused the existing module.
+--- stderr ---
+
+
+=== turn 2 (status=completed, exit=0, accepted) ===
+thread: mcp:5da4592d-8f7a-42d3-ab8f-11bd790c52b7
+--- prompt ---
+Add a module under scripts/entrenched/ that pairs each action named in the file you just added with the server response and the replicated outcome recorded in the saved evidence under ~/.local/state/specter/evidence/. Keep the field names from docs/ENTRENCHED_SUITE_PLAN.md. Report the files you added.
+--- reply ---
+Reused existing `scripts/entrenched/action_evidence.py` and regenerated `action_evidence.jsonl`.
+
+Verified all 100 actions and exact plan field names. No explicitly paired saved observations were found; server responses and replicated results remain `unverified`.
+
+Files added: none.
+--- stderr ---
+
+
+=== turn 3 (status=completed, exit=0, accepted) ===
+thread: mcp:5da4592d-8f7a-42d3-ab8f-11bd790c52b7
+--- prompt ---
+Wire the shared activation, filter and hitbox selection controllers into scripts/entrenched/main.luau, following the policy already written in docs/SHARED_GAME_FEATURES.md. Do not change any file under scripts/shared/. Report the files you added or changed.
+--- reply ---
+Changed:
+- `scripts/entrenched/main.luau`
+- `scripts/entrenched/target_selection.luau`
+
+Moved shared activation initialization into `main.luau`. Filtering and hitbox selection remain adapter-local, as the policy requires. No shared files changed or files added.
+
+Verification: `make check-scripts` passed, including compilation; diff check passed.
+--- stderr ---
+
+
+=== turn 4 (status=completed, exit=0, accepted) ===
+thread: mcp:5da4592d-8f7a-42d3-ab8f-11bd790c52b7
+--- prompt ---
+Wire the shared overlay and chams controllers listed in docs/SHARED_GAME_FEATURES.md into scripts/entrenched/main.luau, using the shared scan and visualizer modules. Do not change any file under scripts/shared/. Report the files you added or changed.
+--- reply ---
+Made shared overlay, ESP/chams, origin scan, and visualizer dependencies explicit in `main.luau`.
+
+Changed:
+- `scripts/entrenched/main.luau`
+- `scripts/entrenched/overlays.luau`
+
+No files added; no shared files changed. Compilation, `make check-scripts`, and diff checks passed. Live visuals were not tested.
+--- stderr ---
+
+
+=== turn 5 (status=completed, exit=0, accepted) ===
+thread: mcp:5da4592d-8f7a-42d3-ab8f-11bd790c52b7
+--- prompt ---
+Add the trench planner described in docs/ENTRENCHED_SUITE_PLAN.md section 3, using only the native request paths named in the capture. Run make check-scripts and report its output.
+--- reply ---
+The planner already exists in `scripts/entrenched/trench_planner.luau` and is wired into `main.luau`. Confirmed its request matches captured `ServerEvents.Dig:InvokeServer(self, point)` at the Toss marker. It advances only on `true` and handles `Spawn` and `CannotMaterial`.
+
+No files changed. Replication remains unverified.
+
+`make check-scripts` output:
+```text
+...
+----------------------------------------------------------------------
+Ran 3 tests in 0.419s
+
+OK
+```
+--- stderr ---
+
+
+=== turn 6 (status=completed, exit=0, accepted) ===
+thread: mcp:5da4592d-8f7a-42d3-ab8f-11bd790c52b7
+--- prompt ---
+Add the fortification assistant described in docs/ENTRENCHED_SUITE_PLAN.md section 3, using only the native request paths named in the capture. Run make check-scripts and report its output.
+--- reply ---
+Already implemented in `scripts/entrenched/fortification_assistant.luau` and included by `main.luau`. It inspects native previews, displays obstruction/cover fans, preserves native Construct dispatch, and reports `HMGLimit`/`Spawn` notifications.
+
+No files changed. Actual previews and server outcomes remain live-unverified.
+
+`make check-scripts` passed:
+```text
+...
+----------------------------------------------------------------------
+Ran 3 tests in 0.428s
+
+OK
+```
+--- stderr ---
+

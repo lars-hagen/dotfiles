@@ -11,7 +11,7 @@ description: >-
 
 # Scaffolder
 
-Choose one recipe, then load only its referenced file. Do not install the union of every scaffold.
+Choose one recipe; load only the references and assets needed for the task. For Bun work, also read [the Bun skill](../bun/SKILL.md) and its task-relevant references. Skip it for Python-only work. Do not install the union of every scaffold.
 
 ## Select a scaffold
 
@@ -40,9 +40,9 @@ Copy assets into the project instead of rewriting them from memory. Inspect an e
 
 ## Shared defaults
 
-1. Bun owns JavaScript package installation and scripts. Python uses its existing project tooling.
+1. Bun owns JavaScript package installation and scripts. Python defaults to `uv run`; preserve a target's required tooling. Follow the CLI recipe's script-to-project path, not a milestone-based rewrite.
 2. Prefer native `node:util.parseArgs` or Python `argparse`. Citty is optional for command trees or existing projects; output is parser-independent.
-3. Follow Signal. stdout holds results; stderr holds status, progress, diagnostics, warnings, and errors. Color, layout, and interaction are separate decisions.
+3. Follow Signal. stdout holds results; stderr holds status, progress, diagnostics, warnings, and errors. Color, layout, and interaction are separate decisions. For CLIs with subcommands, default to `tool [OPTIONS] <COMMAND>`; list commands in a separate section. Any usage alternatives MUST have no spaces around `|`. Read Signal's help examples guidance when writing command help.
 4. Flags first. Prompt only for missing values, check interactivity, and handle cancellation before writes. No mandatory workflow ceremony.
 5. Meaningful lifecycle events are visible by default. Verbose adds detail; file logging retains all levels independently. Long-running/background or expensive commands retain bounded diagnostics by default.
 6. Browser code uses `console.warn` and `console.error` with a stable `[scope]` prefix. Vite forwards these into tslog during development.

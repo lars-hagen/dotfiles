@@ -1,0 +1,17 @@
+=== provenance ===
+status: verified
+verification: source-and-mirror
+source: specter
+source-root: /Users/lars/repos/roblox-lab/specter
+manifest: /tmp/specter-mirror/.source-audit/provenance.json
+manifest-sha256: 7f54c049f0f559e35290d97b470ee105f896f0444bdf76b1279d2d6f61698ae3
+mirror-profile: opus-hardened
+mirror-files-verified: 3
+source-files-verified: 3
+
+=== packed src/core/aimbot.cpp include/specter/aimbot.hpp (attempts=1, exit=3) ===
+--- stdout ---
+
+--- stderr ---
+503: {"message":"auth_unavailable: no auth available (providers=claude, model=claude-opus-5-5; last upstream error: token: [REDACTED] \"error_description\": \"Refresh token: [REDACTED]); check Claude auth/key session and cooldown state via /v0/management/auth-files","type":"server_error","code":"internal_server_error"}
+

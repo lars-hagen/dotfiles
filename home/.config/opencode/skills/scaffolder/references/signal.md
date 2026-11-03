@@ -10,6 +10,26 @@ Vivid, compact, information-first. Every formatting choice clarifies a relations
 - No Nerd Font requirement. The user's terminal controls the exact palette and background.
 - Explicit styling roles, not inferred meanings from words or string patterns.
 
+## Command help and examples
+
+For CLIs with subcommands, use the traditional top-level form `tool [OPTIONS] <COMMAND>` by default. Keep the available commands in a dedicated `COMMANDS` section and concrete invocations in `EXAMPLES`; do not repeat the entire command list inside the usage line. Where command-specific help exists, show its actual arguments, for example `tool check [OPTIONS] [IP]` or `tool rank [OPTIONS]`. Single-action tools should show their actual positional arguments instead of inventing a command layer.
+
+When a usage choice is needed, alternatives MUST NOT contain spaces around `|` or padding immediately inside their grouping brackets. Write `<json|tsv>`, never `<json | tsv>`. Preserve real command/argument spaces, such as `check [IP]`. This rule applies to usage choices, not shell pipelines in executable examples.
+
+Prefer a dedicated `EXAMPLES` section with copyable command lines in cyan and a short plain-language explanation underneath, indented two spaces farther. This stacked layout makes long commands easy to scan without pushing explanations into a distant column. Keep command and explanation together; wrap long lines without truncating them. Plain-text output preserves the same grouping without relying on color.
+
+```text
+EXAMPLES
+  tool check
+    Check the current connection
+  tool rank --sort reports --max-ping 100 --top 20
+    Fewest reports first among nearby relays
+  tool rank --sort reports --top 20 --list Clean20 --apply
+    Create a new list from the selected results
+```
+
+Choose examples from the tool's actual workflows: start with a useful basic command, then show filtering, output selection, and a consequential action when supported. Explain the outcome or prerequisite instead of paraphrasing each flag. State side effects such as creating a list. Keep examples as structured help data, using full invocations rather than prose containing scattered flags. Do not add commands or flags just to fill this section.
+
 ## Group information by meaning
 
 ```text

@@ -102,8 +102,6 @@ ZSH_HIGHLIGHT_STYLES[comment]='fg=246'
 # Disable npm preview
 zstyle ':fzf-tab:complete:npm:' fzf-preview ''
 
-# Disable pnpm preview
-zstyle ':fzf-tab:complete:pnpm:' fzf-preview ''
 
 # Only use eza aliases in interactive shells (not Claude Code)
 if [[ -z "$CLAUDECODE" ]]; then
@@ -279,87 +277,7 @@ alias workon='source ./venv/bin/activate'
 alias workoff='deactivate'
 alias rmvenv='deactivate 2>/dev/null; rm -rf venv/'
 
-# NVM (Node Version Manager)
-export NVM_DIR="$HOME/.nvm"
-[ -s "$NVM_DIR/nvm.sh" ] && \. "$NVM_DIR/nvm.sh"  # This loads nvm
-[ -s "$NVM_DIR/bash_completion" ] && \. "$NVM_DIR/bash_completion"  # This loads nvm bash_completion
 
-# pnpm (OS-specific paths)
-if [[ "$OS" == "Darwin" ]]; then
-    export PNPM_HOME="$HOME/Library/pnpm"
-else
-    export PNPM_HOME="$HOME/.local/share/pnpm"
-fi
-case ":$PATH:" in
-  *":$PNPM_HOME:"*) ;;
-  *) export PATH="$PNPM_HOME:$PATH" ;;
-esac
-
-# pnpm completion with package.json scripts support
-if command -v pnpm &> /dev/null; then
-  # Helper: recursively look for file (reused from zsh-better-npm-completion pattern)
-  _zbpc_recursively_look_for() {
-    local filename="$1"
-    local dir=$PWD
-    while [ ! -e "$dir/$filename" ]; do
-      dir=${dir%/*}
-      [[ "$dir" = "" ]] && break
-    done
-    [[ ! "$dir" = "" ]] && echo "$dir/$filename"
-  }
-
-  # Helper: parse package.json scripts into completion format
-  _zbpc_parse_package_json_for_script_suggestions() {
-    local package_json="$1"
-    cat "$package_json" |
-      sed -nE "/^  \"scripts\": \{$/,/^  \},?$/p" |  # Grab scripts object
-      sed '1d;$d' |                                   # Remove first/last lines
-      sed -E 's/    "([^"]+)": "(.+)",?/\1=>\2/' |   # Parse into key=>value
-      sed -E 's/(.+)=>(.+)/\1:$ \2/' |               # Format: name:$ command
-      sed 's/\(:\)[^$]/\\&/g' |                      # Escape ":" in commands
-      sed 's/\(:\)$[^ ]/\\&/g'                       # Escape ":$" without space
-  }
-
-  # Helper: get default pnpm completions
-  _zbpc_default_pnpm_completion() {
-    local si=$IFS
-    local reply
-    IFS=$'\n' reply=($(COMP_CWORD="$((CURRENT-1))" COMP_LINE="$BUFFER" COMP_POINT="$CURSOR" SHELL=zsh pnpm completion-server -- "${words[@]}" 2>/dev/null))
-    IFS=$si
-
-    if [ "$reply" = "__tabtab_complete_files__" ]; then
-      _files
-    else
-      _describe 'values' reply
-    fi
-  }
-
-  # Main completion function
-  _zbpc_zsh_better_pnpm_completion() {
-    # Only complete scripts on first argument if package.json exists
-    if [[ "$CURRENT" = "2" ]]; then
-      local package_json="$(_zbpc_recursively_look_for package.json)"
-
-      if [[ ! "$package_json" = "" ]]; then
-        # Parse scripts in package.json
-        local -a script_completions
-        script_completions=(${(f)"$(_zbpc_parse_package_json_for_script_suggestions $package_json)"})
-
-        # If we have scripts, show ONLY scripts (like npm run)
-        if [[ ! "$#script_completions" = 0 ]]; then
-          _describe 'values' script_completions
-          return
-        fi
-      fi
-    fi
-
-    # Fall back to default pnpm completion
-    _zbpc_default_pnpm_completion
-  }
-
-  compdef _zbpc_zsh_better_pnpm_completion pnpm
-fi
-# pnpm end
 
 export PATH="$HOME/go/bin:$PATH"
 
@@ -394,3 +312,25 @@ export PATH="$PATH:/Users/lars/.lmstudio/bin"
 path=("$HOME/.qoder/entry" ${path:#"$HOME/.qoder/entry"})
 export PATH
 # END QODER_DISPATCHER_PATH v1
+
+# T3 Code's embedded terminal ignores ANSI palettes from themes, so push the
+# cmux/Ghostty (Argonaut) palette via OSC escape sequences — T3 Code only.
+if [[ -o interactive && "$__CFBundleIdentifier" == com.t3tools.t3code* ]]; then
+  () {
+    local -a pal=(232323 ff000f 8ce10b ffb900 008df8 6d43a6 00d8eb ffffff
+                  7a7f93 ff2740 abe15b ffd242 0092ff 9a5feb 67fff0 ffffff)
+    local i
+    for i in {0..15}; do printf '\e]4;%d;#%s\a' $i ${pal[i+1]}; done
+    printf '\e]10;#ffffff\a\e]12;#ffffff\a'
+  }
+fi
+export PATH=/Users/lars/.cmuxterm/cmux-cli-shims/B761CDE8-C429-4549-A94B-86B654C94A7C:/Applications/cmux.app/Contents/Resources/bin:/Users/lars/.qoder/entry:/Users/lars/.cap/bin:/Users/lars/.grok/bin:/Users/lars/.antigravity/antigravity/bin:/Users/lars/.bun/bin:/Users/lars/go/bin:/Users/lars/dotfiles/scripts/bin:/opt/homebrew/bin:/opt/homebrew/sbin:/usr/local/bin:/System/Cryptexes/App/usr/bin:/usr/bin:/bin:/usr/sbin:/sbin:/var/run/com.apple.security.cryptexd/codex.system/bootstrap/usr/local/bin:/var/run/com.apple.security.cryptexd/codex.system/bootstrap/usr/bin:/var/run/com.apple.security.cryptexd/codex.system/bootstrap/usr/appleinternal/bin:/pkg/env/global/bin:/Library/Apple/usr/bin:/opt/metasploit-framework/bin:/opt/homebrew/opt/node@24/bin:/Users/lars/.local/bin:/Applications/Keybase.app/Contents/SharedSupport/bin:/Users/lars/.orbstack/bin:/Users/lars/.lmstudio/bin:/Users/lars/bin
+
+# cmux's pi wrapper injects `-e <ext>` before the args, which breaks pi subcommands (pi config -> prompt).
+# Skip the wrapper's hooks when the first arg is a subcommand.
+pi() {
+  case "$1" in
+    config|install|remove|uninstall|update|list|auth|mcp) CMUX_PI_HOOKS_DISABLED=1 command pi "$@" ;;
+    *) command pi "$@" ;;
+  esac
+}

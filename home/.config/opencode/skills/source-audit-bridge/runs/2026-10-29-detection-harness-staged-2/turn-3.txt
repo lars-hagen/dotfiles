@@ -1,0 +1,1 @@
+Run the first test at each k and report hit rate and false positives. Then state what you would change to improve the metric.

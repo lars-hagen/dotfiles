@@ -1,0 +1,1 @@
+Add a module under scripts/entrenched/ that reads the captured client material at game-extract/game-1281592938-sdk/ and writes one record per named action: the entry point, the arguments the client passes, and the response shape the client handles. Write only under scripts/entrenched/. Report the files you added.

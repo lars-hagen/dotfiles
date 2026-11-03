@@ -1,0 +1,1 @@
+Add a test under tests/detection/ that reports, for each k, the fraction of positive records above a fixed threshold and the false-positive fraction on human records, and prints one ROC per k. Run it and report the output.

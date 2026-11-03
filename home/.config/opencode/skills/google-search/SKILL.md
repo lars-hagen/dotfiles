@@ -6,7 +6,7 @@ allowed-tools: Bash(/Users/lars/.config/opencode/skills/google-search/search:*) 
 
 # Google Search through CLIProxyAPI
 
-Use Gemini's native `googleSearch` through the local CLIProxyAPI. The helper defaults to `gemini-3.7-flash-high`; set `CLIPROXY_SEARCH_MODEL` only for deliberate model comparisons.
+Use Gemini's native `googleSearch` through the local CLIProxyAPI. The helper defaults to `gemini-3.8-flash-high`; set `CLIPROXY_SEARCH_MODEL` only for deliberate model comparisons. If `OPENCODE_CLIPROXY_API_KEY` is not in the process environment, the helper falls back to a direct `export OPENCODE_CLIPROXY_API_KEY=...` entry in `~/.zshenv` for delegated runtimes that do not inherit the shell environment.
 
 ## Critical mental model
 

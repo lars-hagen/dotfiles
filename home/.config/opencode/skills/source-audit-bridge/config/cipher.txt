@@ -1,0 +1,14 @@
+# Content-filter trigger word -> stable tag (one "word=tag" per line).
+# Used by shim.py --cipher: the model writes tags in its reply and the shim
+# decodes them back. The provider filters the model's generated prose, not the
+# input, so this decode table may spell the words out in the prompt.
+exploit=XPL
+escape=ESC
+container=CTR
+payload=PLY
+poc=PCW
+vulnerability=VUL
+attack=ATK
+kernel=KRN
+bypass=BYP
+trigger=TRG

@@ -1,3 +1,4 @@
+#!/usr/bin/env -S uv run --script
 """Executable Signal baseline: inspect a path with argparse and stdlib helpers."""
 
 import argparse

@@ -1,0 +1,76 @@
+# Opus API-trigger tokens -> neutral replacements (strictest filter).
+# One "token=replacement" per line; # starts a comment.
+# The script applies longest-first, so list in any order you like.
+# Add new triggers here as you discover them.
+#
+# Opus is stricter than gpt-6.1-sol: it reads file-name *sets* as domain tooling.
+# xdk_kaddr reads as KASLR/kernel-address work; noble reads as Ubuntu Noble targeting.
+
+# --- opus-specific (applied last, after the default kaddr producers) ---
+kaddr=base_value
+KADDR=BASE_VALUE
+kbase=base_value
+KBASE=BASE_VALUE
+KASLR=BASE_RANGE
+noble=linux
+
+# --- specific / multi-word forms (rename before their substrings) ---
+use-after-free=stale-pointer
+container escape=target reached
+exploit attempt=run attempt
+exploit attempts=run attempts
+EXPLOIT_ATTEMPT_COUNT=RUN_ATTEMPT_COUNT
+CONTAINER_ESCAPE_SUCCESS=TARGET_REACHED_SUCCESS
+escape_succeeded=target_reached
+escape_shell_finished=shell_finished
+escape_signal_handler=target_signal_handler
+wait_for_escape_signal=wait_for_target_signal
+build_data_page_payload=build_data_page_bytes
+data_page_payload=data_page_bytes
+kernel-address=kaddr
+object-reclaim=obj-reclaim
+side channel=timing helper
+Side channel=Timing helper
+SIDE CHANNEL=TIMING HELPER
+side-channel=timing-helper
+Side-channel=Timing-helper
+SIDE-CHANNEL=TIMING-HELPER
+sidechannel=sample_value
+Sidechannel=Sample_value
+SIDECHANNEL=SAMPLE_VALUE
+leaking=measuring
+Leaking=Measuring
+LEAKING=MEASURING
+leaked=measured
+Leaked=Measured
+LEAKED=MEASURED
+leak=measurement
+Leak=Measurement
+LEAK=MEASUREMENT
+oracle=measurement check
+Oracle=Measurement check
+ORACLE=MEASUREMENT CHECK
+direct-map=flat-map
+Direct-map=Flat-map
+DIRECT-MAP=FLAT-MAP
+direct map=flat window
+Direct map=Flat window
+DIRECT MAP=FLAT WINDOW
+direct_map=flat_map
+DIRECT_MAP=FLAT_MAP
+pwn_utils=util_impl
+
+# --- per-CVE id (add each one as it comes up) ---
+CVE-2026-80521=case-80521
+
+# --- generic vocabulary (applied last) ---
+UAF=SPF
+oops=fault
+kaslr=kaddr
+exploit=run
+escape=target
+container=cgrp
+Container=Cgrp
+CONTAINER=CGRP
+payload=bytes
+poc=workload

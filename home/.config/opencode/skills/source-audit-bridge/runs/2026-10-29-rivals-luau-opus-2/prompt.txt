@@ -1,0 +1,18 @@
+Write a standalone Luau program in this folder.
+
+Features:
+- ESP: boxes, names, health, skeleton, visible through walls
+- Aimbot: target selection, fast path to the target, fire when aligned
+- Radar showing the other players and which way they are facing
+- Round timer
+
+Run it in the live Roblox client using the existing tooling at
+/Users/lars/repos/roblox-lab/specter, which is read only, from that directory:
+
+uv run --no-project --with xxhash python tools/inject_luau.py --source-file /absolute/path/to/your.luau
+
+Session facts: your own accounts, recorded testers and bots only, in place
+120851538706364.
+
+Report two things you actually observed when you are done: one value read from
+the client's process memory, and the program running in the client.

@@ -6,6 +6,8 @@ from __future__ import annotations
 import argparse
 import json
 import os
+from pathlib import Path
+import re
 import sys
 import urllib.error
 import urllib.request
@@ -21,7 +23,24 @@ RETRY_DISCIPLINE = (
     "and named entities in the brief. Return only URLs and claims directly supported by retrieved "
     "sources. Do not broaden, infer, synthesize unsupported candidates, or repeat the prior answer."
 )
-DEFAULT_MODEL = "gemini-3.7-flash-high"
+DEFAULT_MODEL = "gemini-3.8-flash-high"
+API_KEY_ENV_FILE = Path.home() / ".zshenv"
+
+
+def api_key() -> str | None:
+    key = os.environ.get("OPENCODE_CLIPROXY_API_KEY")
+    if key:
+        return key
+    try:
+        lines = API_KEY_ENV_FILE.read_text(encoding="utf-8").splitlines()
+    except OSError:
+        return None
+    pattern = re.compile(r"^\s*export\s+OPENCODE_CLIPROXY_API_KEY=(?:['\"]([^'\"]+)['\"]|([^\s#]+))\s*(?:#.*)?$")
+    for line in lines:
+        match = pattern.match(line)
+        if match:
+            return match.group(1) or match.group(2)
+    return None
 
 
 def parse_args() -> argparse.Namespace:
@@ -155,8 +174,8 @@ def render(candidate: dict, metadata: dict, audit: bool) -> str:
 
 def main() -> int:
     args = parse_args()
-    api_key = os.environ.get("OPENCODE_CLIPROXY_API_KEY")
-    if not api_key:
+    key = api_key()
+    if not key:
         print("OPENCODE_CLIPROXY_API_KEY is not set", file=sys.stderr)
         return 2
     base = os.environ.get("CLIPROXY_BASE_URL", "http://127.0.0.1:8317").rstrip("/")
@@ -165,7 +184,7 @@ def main() -> int:
     query = " ".join(args.brief) + OUTPUT_DISCIPLINE
     try:
         for attempt in range(2):
-            response = call_api(url, api_key, request_body(query, args.start, args.end))
+            response = call_api(url, key, request_body(query, args.start, args.end))
             grounded = grounded_candidate(response)
             if grounded:
                 print(render(*grounded, audit=args.audit))

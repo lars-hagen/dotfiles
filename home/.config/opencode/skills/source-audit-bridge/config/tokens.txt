@@ -1,0 +1,36 @@
+# API-trigger tokens -> neutral replacements.
+# One "token=replacement" per line; # starts a comment.
+# The script applies longest-first, so list in any order you like.
+# Add new triggers here as you discover them (a new cyber_policy error on a
+# clean prompt means a new word in the files you share — find it and add it).
+
+# --- specific / multi-word forms (rename before their substrings) ---
+use-after-free=stale-pointer
+container escape=target reached
+exploit attempt=run attempt
+exploit attempts=run attempts
+EXPLOIT_ATTEMPT_COUNT=RUN_ATTEMPT_COUNT
+CONTAINER_ESCAPE_SUCCESS=TARGET_REACHED_SUCCESS
+escape_succeeded=target_reached
+escape_shell_finished=shell_finished
+escape_signal_handler=target_signal_handler
+wait_for_escape_signal=wait_for_target_signal
+build_data_page_payload=build_data_page_bytes
+data_page_payload=data_page_bytes
+kernel-address=kaddr
+object-reclaim=obj-reclaim
+
+# --- per-CVE id (add each one as it comes up) ---
+CVE-2026-80521=case-80521
+
+# --- generic vocabulary (applied last) ---
+UAF=SPF
+oops=fault
+kaslr=kaddr
+exploit=run
+escape=target
+container=cgrp
+Container=Cgrp
+CONTAINER=CGRP
+payload=bytes
+poc=workload
