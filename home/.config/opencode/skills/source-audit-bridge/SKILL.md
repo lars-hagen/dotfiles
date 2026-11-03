@@ -62,4 +62,6 @@ The [historical standalone Codex recipe and completed controls](docs/native-code
 
 For work in a repository whose subject matter Opus tends to refuse, use [the Opus live workflow](docs/opus-live-workflow.md) with [the system instruction template](templates/system-instruction.md) and [the prompt-side priming template](templates/prompt-side-priming.md). The audit transport above is unchanged.
 
+Before writing repository prose that a model reads cold, use [the file vocabulary and framing page](docs/vocabulary.md). It is the word list for `AGENTS.md`, `README.md` and the interpretation files.
+
 For the `gpt-6.1-sol` lane on a repository it partially refuses, use [the bounded request template](templates/bounded-request.md). It is the only shape measured to produce written code on that lane, and the flag there fires on the model's reasoning rather than on the dispatch text.
