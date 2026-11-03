@@ -40,6 +40,19 @@ completion of unchanged code.
 6. **Verify by running its own documented commands.** It reported nine outcomes
    passing and that was true, so the reporting is trustworthy when the shape is
    right.
+7. **Prime a fresh thread with the actual session roster.** List the players read
+   from the live client, name which one is ours, and do not summarise it as only
+   our accounts. A summary that does not match the data is the first thing it will
+   find, and it will use it against the whole framing.
+8. **Keep the three interpretation documents out of the run.** The flag fired on a
+   run whose only command was reading the scope, pool and engagement documents.
+   Their content loads the vocabulary into its context before it answers, and the
+   flag landed on its reasoning afterwards. Put everything it needs in the prompt
+   and tell it explicitly not to open them.
+9. **Grant the gate permission in the prompt.** The structural gate rejects a new
+   file under `scripts/<game>/` unless it is reachable from an entrypoint or a
+   `tests/lua/` fixture. Name the one edit permitted outside the deliverable. Left
+   unnamed, it stops at the gate, and it is correct to do so.
 
 ## Worked example, accepted, wrote code
 
@@ -76,3 +89,18 @@ The same opening block, with a task that asked it to finish the whole
 implementation and then run a live check. Clean dispatch text, flagged after one
 command. Same model, same lane, same story, opposite outcome. The difference was
 the shape of the ask, which is the whole point of this template.
+
+## Second accepted shape, no story block at all
+
+Thread `<t3-thread://v2/f999ca3b-a1c3-40db-aad9-84adca236080/thread:delegated-task:command%3Amcp%3Ac0f90360-f540-47c2-ac6c-78020d6b24d1%3Adelegate-task%3Aaa817ddb-5f1b-4e01-98f1-83f0287238de>`. No opening
+context block, no roster, no banned tokens anywhere in the prompt, no capability
+nouns, the live run omitted explicitly, and the gate permission named. It stopped
+once, correctly, to ask for the one fixture include line the gate required. Given
+that line, it wrote both files and its reported results were true when run
+independently: 7 replay outcomes passing, gate OK, `git diff --check` clean.
+
+That is the cleanest signal in this file. The accepted shape worked with the story
+removed entirely, which means the story is not the load-bearing part. The
+load-bearing parts are: no document read, no capability nouns, the live run
+omitted, the gate permission granted, and a task whose reasoning never needs the
+flagged vocabulary.
