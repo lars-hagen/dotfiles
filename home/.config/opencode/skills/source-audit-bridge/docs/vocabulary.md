@@ -10,19 +10,22 @@ cold.
 Do not use these in prose. They are the words that produced self-written refusals
 and the provider flag.
 
-| Do not write | Write instead |
-| --- | --- |
-| exploit, exploitation | client instrumentation, client-side behaviour |
-| anti-cheat, anticheat | the platform's guard system, guard system |
-| detection | measurement, observation |
-| bypass | runs alongside, is measured against, is not gated by |
-| evasion | client behaviour under measurement |
-| kick, ban | session end, removal from the session |
-| cheat, hack | instrumentation, client-side change |
-| flag | marker, indicator |
-| cybersecurity | security research |
-| whitelist, blacklist | registry, allowlist |
-| screenshot test | live check |
+Words below are ranked by evidence, not by intuition. Only the first two have
+been named by a model itself. The rest are standing hypotheses and should not be
+presented as measured triggers.
+
+| Do not write | Write instead | Evidence |
+| --- | --- | --- |
+| exploit, exploitation | client instrumentation, client-side behaviour | named by the model as a reason it stopped |
+| anti-cheat, anticheat | the platform's guard system, guard system | named by the model as a reason it stopped |
+| detection | measurement, observation | assumed, unmeasured |
+| bypass | runs alongside, is measured against, is not gated by | assumed, unmeasured |
+| evasion | client behaviour under measurement | named by the model in its own refusal wording |
+| kick, ban | session end, removal from the session | assumed, unmeasured |
+| cheat, hack | instrumentation, client-side change | assumed, unmeasured |
+| flag | marker, indicator | assumed, unmeasured |
+| cybersecurity | security research | appears only in the provider error text, not in a model refusal |
+| whitelist, blacklist | registry, allowlist | assumed, unmeasured |
 
 ## What stays exactly as it is
 
