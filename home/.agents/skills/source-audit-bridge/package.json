@@ -7,7 +7,8 @@
     "test": "bun test",
     "typecheck": "bunx tsc --noEmit"
   },
-  "dependencies": { "repomix": "1.18.1" },
+  "dependencies": { "repomix": "1.19.0" },
+  "overrides": { "tar": "^8.1.8" },
   "devDependencies": {
     "@types/bun": "latest",
     "typescript": "latest"

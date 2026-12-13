@@ -1,9 +1,13 @@
-import { createReadStream, createWriteStream } from "node:fs";
+import { createReadStream, createWriteStream, existsSync } from "node:fs";
 import { lstat, mkdir, mkdtemp, readFile, realpath, readdir, rm, stat, writeFile } from "node:fs/promises";
 import { homedir, tmpdir } from "node:os";
 import { basename, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { pipeline } from "node:stream/promises";
 import { assertNoSymlinkComponents, copyAndHashFile, provenanceDirectory, sha256File, type ProvenanceFile } from "../provenance.ts";
+
+// Prefer the lockfile-pinned repomix so package.json overrides apply; bunx resolves its own tree.
+const lockedRepomix = join(import.meta.dir, "../../node_modules/.bin/repomix");
+const repomixCommand = existsSync(lockedRepomix) ? [lockedRepomix] : ["bunx", "repomix@1.19.0"];
 
 const textSuffixes = new Set([".c", ".h", ".cpp", ".hpp", ".cc", ".md", ".txt", ".py", ".sh", ".S", ".rs", ".go", ".js", ".ts", ".java", ".mk"]);
 
@@ -218,7 +222,7 @@ export async function preparePack(
     const args = [".", "--include", include.join(","), "--style", "plain", "--output", packed,
       "--output-show-line-numbers", "--no-file-summary", "--no-directory-structure", "--no-git-sort-by-changes"];
     throwIfCancelled(options.signal);
-    const process = Bun.spawn([...(options.command ?? ["bunx", "repomix@1.18.1"]), ...args], {
+    const process = Bun.spawn([...(options.command ?? repomixCommand), ...args], {
       cwd: stage, stdout: "pipe", stderr: "pipe", env: { ...Bun.env, NO_COLOR: "1" },
     });
     let exited = false;
