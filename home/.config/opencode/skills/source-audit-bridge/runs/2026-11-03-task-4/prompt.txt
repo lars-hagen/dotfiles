@@ -1,1 +1,0 @@
-Report the current state of every module under scripts/entrenched/. Name every file you list. Report only, no edits.

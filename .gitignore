@@ -1,34 +1,31 @@
-# fzf-tab plugin (cloned by install.sh)
-fzf-tab/
-
-# Python
+.DS_Store
+*.local
+*.local.*
 __pycache__/
 *.py[cod]
-
-# macOS
-.DS_Store
-.AppleDouble
-.LSOverride
-
-# Playwright CLI runtime snapshots
+*.egg-info/
+.venv/
+node_modules/
 .playwright-cli/
-
-# Editor files
+.kombai/
 *.swp
-*.swo
 *~
-.vscode/
-.idea/
-.claude
 
-# Chezmoi state (managed by chezmoi itself)
-.chezmoistate
-
-# Secrets
-# Real mcp-funnel config holds live API keys; track only the .example template
+# Secrets and runtime state that live beside linked config
 home/.config/mcp-funnel/.mcp-funnel.json
+home/.config/opencode/opencode.json
+home/.pi/agent/auth.json
+home/.pi/agent/sessions/
+home/.t3/userdata/t3-write-*/
+home/.t3/userdata/*.tmp
 *.key
 *.pem
-*.cert
-credentials.json
 .env
+
+# External skills linked from their own repos
+home/.agents/skills/hopper
+# Claude account skill cache, kept per profile
+home/.agents/skills/synced/
+
+# Skill run outputs and transcripts
+home/.agents/skills/*/runs/

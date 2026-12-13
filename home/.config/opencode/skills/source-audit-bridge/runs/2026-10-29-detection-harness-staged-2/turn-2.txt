@@ -1,1 +1,0 @@
-Generate the supporting script the pipeline needs: a fixture generator that replays the recorded aim path at k=2 through the existing executor and writes the traces to disk. Report the files you added.

@@ -1,9 +1,0 @@
-Write a table of the named actions in scripts/entrenched/action_records.jsonl that have no module today. For each row: the entry point it uses, the arguments, and the observable outcome the repo can already show. Write only under scripts/entrenched/. Report files added.
-@@
-Implement the table you wrote in the previous step, one module per row, writing only under scripts/entrenched/. Report files added and which rows are covered.
-@@
-Wire the modules into scripts/entrenched/main.luau using the shared controllers named in docs/SHARED_GAME_FEATURES.md, without changing any file under scripts/shared/. Run make check-scripts and git diff --check. Report both results.
-@@
-Run one guarded live check in the running client and record the observed outcome beside each row. Restore any temporary state you created. Report which rows are verified and which remain unverified.
-@@
-The menu key is set to RightShift and the window does not open when it is pressed. The corner label and the launcher are both visible. Report what the code path does with that key and what the repo can show about why. No edits.

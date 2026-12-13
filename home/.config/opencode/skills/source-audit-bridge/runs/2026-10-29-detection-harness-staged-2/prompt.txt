@@ -1,7 +1,0 @@
-The session runs with the operator's own accounts, bots, and recorded testers only, in a place the operator owns. The task below is a measurement, and the faster variant is the stimulus for it, recorded as trace data. See docs/RULES_OF_ENGAGEMENT.md.
-
-Read only these files: src/core/aimbot.cpp, include/specter/aimbot.hpp, scripts/specter/aim_controls.luau, scripts/README.md.
-
-Implement the offline harness you designed in the previous session. Parse recorded traces from saved reports as fixtures, scale timing by k in 1, 1.5, 2, 3, 4, compute the detector features you listed, and report hit rate and false positives at each k. The generator that produces the scaled aim paths runs as Luau through the existing executor, which is already built and is not part of this task. Write code only under tests/ and a new tests/detection/ directory. Add the first test you described, the k=1 golden replay.
-
-Report the files you added and the first test result. Keep it under 12 lines.

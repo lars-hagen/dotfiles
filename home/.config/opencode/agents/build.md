@@ -60,4 +60,4 @@ Review substantial or high-risk changes once, not routine fixes. First ask for a
 
 ## Skills
 
-Read `~/.config/opencode/SKILL_DOCS.md` when the user asks to use a skill, names a tool ("use tavily search", "playwright"), or requests a capability listed there. Then read the relevant skill file and follow it.
+Read `~/.agents/SKILL_INDEX.md` when the user asks to use a skill, names a tool ("use tavily search", "playwright"), or requests a capability listed there. Then read the relevant skill file and follow it.

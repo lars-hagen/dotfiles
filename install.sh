@@ -1,130 +1,134 @@
-#!/bin/bash
-set -e
+#!/usr/bin/env zsh
+# Symlink everything under home/ into $HOME. Existing files are moved to
+# ~/.dotfiles-backup/<timestamp>/ first. Safe to re-run.
+#
+#   ./install.sh           link configs
+#   ./install.sh --brew    also run `brew bundle`
+#   ./install.sh --macos   also apply macOS defaults (scripts/macos.sh)
+set -euo pipefail
 
-GREEN='\033[0;32m'
-BLUE='\033[0;34m'
-YELLOW='\033[1;33m'
-NC='\033[0m'
+DOTFILES="${0:A:h}"
+H="$DOTFILES/home"
+BACKUP="$HOME/.dotfiles-backup/$(date +%Y%m%d-%H%M%S)"
+c_ok=$'\e[32m' c_dim=$'\e[90m' c_warn=$'\e[33m' c_off=$'\e[0m'
 
-DRY_RUN=false
-[[ "$1" == "--dry-run" ]] && DRY_RUN=true && echo -e "${YELLOW}◆${NC}  Dry run mode\n"
-
-echo -e "${BLUE}◆${NC}  Setting up dotfiles..."
-
-OS=$(uname)
-echo -e "   OS: ${GREEN}$OS${NC}"
-
-# Phase 1: Homebrew
-if [[ "$OS" == "Darwin" ]]; then
-    if ! command -v brew &>/dev/null; then
-        echo -e "${YELLOW}◆${NC}  Installing Homebrew..."
-        if [ "$DRY_RUN" = true ]; then
-            echo -e "   Would run: /bin/bash -c \"\$(curl -fsSL https://raw.githubusercontent.com/Homebrew/install/HEAD/install.sh)\""
-        else
-            /bin/bash -c "$(curl -fsSL https://raw.githubusercontent.com/Homebrew/install/HEAD/install.sh)"
-            eval "$(/opt/homebrew/bin/brew shellenv)"
-            echo -e "${GREEN}◇${NC}  Homebrew installed"
-        fi
-    else
-        echo -e "   Homebrew: ${GREEN}✓${NC}"
-    fi
-
-    # Phase 2: Brew bundle
-    echo -e "${BLUE}◆${NC}  Installing packages..."
-    if [ "$DRY_RUN" = true ]; then
-        echo -e "   Would run: brew bundle --file=~/dotfiles/Brewfile"
-    else
-        brew bundle --file=~/dotfiles/Brewfile
-        echo -e "${GREEN}◇${NC}  Packages installed"
-    fi
-
-    # Phase 3: fzf-tab (not in Homebrew)
-    FZF_TAB_DIR="$HOME/dotfiles/fzf-tab"
-    if [ ! -d "$FZF_TAB_DIR" ]; then
-        echo -e "${BLUE}◆${NC}  Installing fzf-tab..."
-        if [ "$DRY_RUN" = true ]; then
-            echo -e "   Would clone: Aloxaf/fzf-tab → $FZF_TAB_DIR"
-        else
-            git clone https://github.com/Aloxaf/fzf-tab "$FZF_TAB_DIR"
-            echo -e "${GREEN}◇${NC}  fzf-tab installed"
-        fi
-    else
-        echo -e "   fzf-tab: ${GREEN}✓${NC}"
-    fi
-
-    # Phase 4: macOS defaults
-    echo -e "${BLUE}◆${NC}  Applying macOS defaults..."
-    if [ "$DRY_RUN" = true ]; then
-        echo -e "   Would run: ~/dotfiles/scripts/macos.sh"
-    else
-        ~/dotfiles/scripts/macos.sh
-        echo -e "${GREEN}◇${NC}  macOS defaults applied"
-    fi
-fi
-
-# Linux: just install essential packages
-if [[ "$OS" == "Linux" ]]; then
-    echo -e "${BLUE}◆${NC}  Linux detected — install packages manually or adapt for your distro"
-fi
-
-# Phase 4.5: OpenCode plugins (referenced by opencode.json, not in Homebrew).
-# Cloned before stow so ~/.config/opencode exists as a real dir and stow does
-# per-file symlinks instead of folding the whole dir into the repo.
-OPENCODE_PLUGINS=(
-    "git@github.com:lars-hagen/opencode-dynamic-delegate.git"
-    "git@github.com:lars-hagen/opencode-copilot-hosted-auth.git"
-    "git@github.com:lars-hagen/opencode-anthropic-auth.git"
-)
-PLUGINS_DIR="$HOME/.config/opencode/plugins"
-echo -e "${BLUE}◆${NC}  Installing OpenCode plugins..."
-for repo in "${OPENCODE_PLUGINS[@]}"; do
-    name=$(basename "$repo" .git)
-    dest="$PLUGINS_DIR/$name"
-    if [ -d "$dest" ]; then
-        echo -e "   $name: ${GREEN}✓${NC}"
-    elif [ "$DRY_RUN" = true ]; then
-        echo -e "   ${YELLOW}→${NC} Would clone: $name → $dest"
-    else
-        git clone "$repo" "$dest"
-        if [ -f "$dest/package.json" ] && command -v bun &>/dev/null; then
-            (cd "$dest" && bun install)
-        fi
-        echo -e "${GREEN}◇${NC}  $name installed"
-    fi
-done
-
-# Phase 5: Stow dotfiles
-backup_conflicts() {
-    local is_dry_run=$1
-    local timestamp=$(date +%Y%m%d-%H%M%S)
-    local conflicts
-    conflicts=$(stow -n -t ~ home 2>&1 | grep "existing target" | sed -e 's/.*existing target \(.*\) since.*/\1/' -e 's/.*existing target is not owned by stow: \(.*\)/\1/' | sed 's/^[[:space:]]*//')
-
-    if [ -n "$conflicts" ]; then
-        while IFS= read -r file; do
-            if [ -e "$HOME/$file" ]; then
-                if [ "$is_dry_run" = true ]; then
-                    echo -e "   ${YELLOW}→${NC} Would backup: ~/$file"
-                else
-                    cp "$HOME/$file" "$HOME/$file.stow-backup-$timestamp"
-                    rm "$HOME/$file"
-                    echo -e "   ${GREEN}◇${NC} Backed up: ~/$file"
-                fi
-            fi
-        done <<< "$conflicts"
-    fi
+link() {
+  local src=$1 dst=$2
+  if [[ -L $dst && ${dst:A} == ${src:A} ]]; then
+    print "${c_dim}  ✓ ${dst/#$HOME/~}${c_off}"; return
+  fi
+  if [[ -e $dst || -L $dst ]]; then
+    mkdir -p "$BACKUP/${${dst#$HOME/}:h}"
+    mv "$dst" "$BACKUP/${dst#$HOME/}"
+    print "${c_warn}  ↺ backed up ${dst/#$HOME/~}${c_off}"
+  fi
+  mkdir -p "${dst:h}"
+  ln -s "$src" "$dst"
+  print "${c_ok}  → ${dst/#$HOME/~}${c_off}"
 }
 
-if [ "$DRY_RUN" = true ]; then
-    echo -e "${BLUE}◆${NC}  Checking dotfile links..."
-    cd ~/dotfiles
-    backup_conflicts true
-    stow -n -t ~ home 2>/dev/null || true
-    echo -e "${YELLOW}◇${NC}  Dry run complete — run without --dry-run to apply"
-else
-    echo -e "${BLUE}◆${NC}  Linking dotfiles..."
-    cd ~/dotfiles
-    backup_conflicts false
-    stow -t ~ home
-    echo -e "${GREEN}◇${NC}  Setup complete! Run: exec zsh"
+# Write generated content to dst only when it changed. Content comes on stdin.
+build() {
+  local dst=$1 tmp
+  mkdir -p "${dst:h}"
+  tmp="$(mktemp "${dst}.XXXXXX")"
+  command cat > "$tmp"
+  [[ -L $dst ]] && rm "$dst"
+  if [[ -f $dst ]] && cmp -s "$tmp" "$dst"; then
+    rm "$tmp"; print "${c_dim}  ✓ ${dst/#$HOME/~}${c_off}"
+  else
+    mv "$tmp" "$dst"; print "${c_ok}  ⚙ built ${dst/#$HOME/~}${c_off}"
+  fi
+}
+
+# Concatenate instruction layers from ~/.agents into one file, for agents without imports.
+layers() {
+  print "<!-- Generated by ~/dotfiles/install.sh from ~/.agents: $*. Edit the layers, not this file. -->"
+  local layer
+  for layer in "$@"; do print; command cat "$H/.agents/$layer"; done
+}
+
+skills=("$H/.agents/skills"/*/SKILL.md(N))
+
+print "Linking dotfiles from ${DOTFILES/#$HOME/~}"
+
+# Top-level dotfiles
+for f in "$H"/.*(.N); do link "$f" "$HOME/${f:t}"; done
+
+# ~/.config/<app>: whole directory unless the app keeps runtime state beside its config.
+per_entry=(cmux opencode mcp-funnel)
+for d in "$H"/.config/*(/N); do
+  if (( ${per_entry[(Ie)${d:t}]} )); then
+    for entry in "$d"/*(N) "$d"/.*(N); do link "$entry" "$HOME/.config/${d:t}/${entry:t}"; done
+  else
+    link "$d" "$HOME/.config/${d:t}"
+  fi
+done
+
+# Agent configuration entries; runtime data stays in each agent's own home.
+for agent in .agents .claude .claude-ant .pi/agent; do
+  for entry in "$H/$agent"/*(N); do link "$entry" "$HOME/$agent/${entry:t}"; done
+done
+
+# Claude imports the layers natively (see .claude/CLAUDE.md). Codex and OpenCode do not.
+layers AGENTS.md instructions/codex.md instructions/t3.md | build "$HOME/.codex/AGENTS.md"
+layers AGENTS.md instructions/t3.md | build "$HOME/.config/opencode/AGENTS.md"
+
+# T3 Code keeps runtime state and secrets beside its config; link only config files.
+for entry in "$H"/.t3/*(.N) "$H"/.t3/userdata/*(.N); do
+  link "$entry" "$HOME/${entry#$H/}"
+done
+
+# One skill tree for every agent. Claude discovers skills only in its own home.
+for claude_home in .claude .claude-ant; do
+  for skill in "$H/.agents/skills"/*(-/N); do
+    link "$skill" "$HOME/$claude_home/skills/${skill:t}"
+  done
+done
+link "$H/.agents/skills" "$HOME/.config/opencode/skills"
+
+# Codex and Pi preload every discovered skill description. Disable ~/.agents skills there;
+# agents find them through ~/.agents/SKILL_INDEX.md and read SKILL.md on demand.
+for cfg in "$HOME/.codex/config.toml" "$HOME/.codex-slim/config.toml"; do
+  [[ -f $cfg ]] || continue
+  {
+    awk '
+      function flush() { if (buf != "" && buf !~ /\/\.agents\/skills\//) printf "%s", buf; buf = "" }
+      /^\[\[skills\.config\]\]/ { flush(); inblk = 1; buf = $0 "\n"; next }
+      /^\[/ { flush(); inblk = 0 }
+      inblk { buf = buf $0 "\n"; next }
+      { print }
+      END { flush() }
+    ' "$cfg" | sed -e :a -e '/^\n*$/{$d;N;ba' -e '}'
+    for s in $skills; do
+      printf '\n[[skills.config]]\npath = "%s"\nenabled = false\n' "$HOME/.agents/skills/${s:h:t}/SKILL.md"
+    done
+  } | build "$cfg"
+done
+
+pi_settings="$H/.pi/agent/settings.json"
+if [[ -f $pi_settings ]] && command -v jq >/dev/null; then
+  pi_off=()
+  for s in $skills; do pi_off+=("-$HOME/.agents/skills/${s:h:t}/SKILL.md"); done
+  jq --indent 2 --args '.skills = ([(.skills // [])[] | select(contains("/.agents/skills/") | not)] + $ARGS.positional)' \
+    "${pi_off[@]}" < "$pi_settings" | build "$pi_settings"
 fi
+
+# Skill CLIs on PATH.
+link "$H/.agents/skills/cux/scripts/cux.ts" "$HOME/.local/bin/cux"
+
+# cmux reads its own Ghostty config path; point it at the shared one.
+link "$H/.config/ghostty/config" "$HOME/Library/Application Support/com.cmuxterm.app/config.ghostty"
+
+# Local, untracked files for secrets and machine-specific bits.
+[[ -f ~/.zshenv.local ]] || { touch ~/.zshenv.local && chmod 600 ~/.zshenv.local; }
+[[ -f ~/.zshrc.local ]] || touch ~/.zshrc.local
+[[ -f ~/.gitconfig.local ]] || print "${c_warn}  ! add your git identity to ~/.gitconfig.local${c_off}"
+
+if [[ ${1:-} == --brew ]]; then
+  print "\nInstalling Brewfile"
+  brew bundle --file "$DOTFILES/Brewfile"
+fi
+[[ ${1:-} == --macos ]] && "$DOTFILES/scripts/macos.sh"
+
+print "\nDone. Open a new terminal or run: exec zsh"
