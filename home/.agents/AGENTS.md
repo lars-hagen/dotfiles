@@ -61,7 +61,7 @@ Shared base for every agent. Layers in `~/.agents/instructions/` adjust it per h
 - Agent shells run zsh with bash-style word splitting, `echo` and arrays: arrays start at 0, and subscripts and modifiers need braces (`${a[0]}`, `${f:h}`; `$f:h` stays literal). Never name a variable `path` or `status`: in zsh `path` is PATH, and `status` is read-only.
 - Scripts: Python via `uv run` with inline dependencies or `--with`; JS/TS via Bun with versioned imports. Projects use their declared tooling. No global installs.
 - Search with `rg` and `fd`.
-- Read, search and edit files with your native file tools. Use `cat`, `head`, `tail`, `sed` or `awk` on a file only when the native tools truly cannot do what you need, never by default. In agent shells, `cat <file>` stops with a hint; `cat --agent-bypass <file>` runs it.
+- Read, search and edit files with your native file tools. Use `cat`, `head`, `tail`, `sed` or `awk` on a file only when the native tools truly cannot do what you need, never by default. Codex has no native text-file reader and uses shell reads without a bypass. In other agent shells, `cat <file>` stops with a hint; `cat --agent-bypass <file>` runs it.
 - Edit files only through the harness edit tool, never with Python, `sed -i`, `perl -i` or shell redirects: those fail silently and the edits are not tracked.
 
 ## Skills and delegation

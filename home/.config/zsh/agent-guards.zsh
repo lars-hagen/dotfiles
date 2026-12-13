@@ -1,5 +1,5 @@
 # Guards for commands that a coding agent runs through `zsh -c`. Sourced from ~/.zshenv.
-# Agents read files with their native file tools (~/.agents/AGENTS.md, Environment).
+# Prefer native file readers; Codex uses shell reads because it has no native reader.
 
 # Agents write bash: split unquoted $var into words, keep backslashes in echo, and use
 # 0-based arrays where `$c:h` stays literal text (modifiers and subscripts need braces), as bash does.
@@ -17,11 +17,16 @@ typeset -g _agent_stdout_id=""
   zstat -H out -f 1 2>/dev/null && _agent_stdout_id="${out[device]}:${out[inode]}"
 }
 
-# `cat <file>` straight into the agent's output stops with a hint. Heredocs, stdin, pipes,
+# Outside Codex, `cat <file>` straight into the agent's output stops with a hint. Heredocs, stdin, pipes,
 # `$(cat …)` and redirects to a file still work. `cat --agent-bypass …` always runs.
 cat() {
   if [[ $1 == --agent-bypass ]]; then
     shift
+    command cat "$@"
+    return
+  fi
+  # Shell snapshots can omit Codex's environment markers, so also check the parent process.
+  if [[ -n $CODEX_THREAD_ID || ${$(command ps -p $PPID -o comm= 2>/dev/null):t} == codex ]]; then
     command cat "$@"
     return
   fi
