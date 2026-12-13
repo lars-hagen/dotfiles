@@ -3,7 +3,10 @@
 
 # Agents write bash: split unquoted $var into words, keep backslashes in echo, and use
 # 0-based arrays where `$c:h` stays literal text (modifiers and subscripts need braces), as bash does.
-setopt SH_WORD_SPLIT BSD_ECHO KSH_ARRAYS
+# Startup files are written for zsh semantics, so login and interactive shells apply these
+# at the end of ~/.zprofile or ~/.zshrc instead, right before the agent's command runs.
+_agent_shell_options() { setopt SH_WORD_SPLIT BSD_ECHO KSH_ARRAYS; }
+[[ -o login || -o interactive ]] || _agent_shell_options
 
 zmodload -F zsh/stat b:zstat 2>/dev/null || return 0
 
