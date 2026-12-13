@@ -119,6 +119,8 @@ link "$H/.agents/skills/cux/scripts/cux.ts" "$HOME/.local/bin/cux"
 
 # cmux reads its own Ghostty config path; point it at the shared one.
 link "$H/.config/ghostty/config" "$HOME/Library/Application Support/com.cmuxterm.app/config.ghostty"
+# A running cmux keeps its old config when the file behind it is replaced.
+pgrep -qx cmux && command -v cmux >/dev/null && { cmux reload-config >/dev/null 2>&1 || true; }
 
 # Local, untracked files for secrets and machine-specific bits.
 [[ -f ~/.zshenv.local ]] || { touch ~/.zshenv.local && chmod 600 ~/.zshenv.local; }
