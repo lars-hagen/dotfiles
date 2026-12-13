@@ -63,12 +63,15 @@ entitlements. See Apple's [entitlement](https://developer.apple.com/documentatio
 [Automation settings](https://support.apple.com/guide/mac-help/allow-apps-to-automate-and-control-other-apps-mchl108e1718/mac), and
 [TCC reset](https://developer.apple.com/documentation/xcode/resetting-access-to-protected-resources-in-macos) guidance.
 
-When the current host cannot prompt and cmux is available, run the installed
-REA CLI from a cmux terminal that can request Automation access. First run
-`hopper query --list-instances` and inspect documents in every instance as
-described in the [Hopper import guide](../../hopper/references/projects.md).
-Reuse an existing import or analysis of the same binary; a silent REA command
-or an empty intended instance does not justify starting a second one. Then run
+Import with `hopper query import_binary --path <binary>`
+([Hopper import guide](../../hopper/references/projects.md)), not with REA. It
+picks the loader, waits for analysis and saves a `.hop`, and it reuses an
+existing import of the same binary. A failed `rea inspect` or `rea analyze`
+leaves an empty `Untitled` document waiting on a loader sheet; do not import
+again while it is open.
+
+When the current host cannot prompt and cmux is available, run that import
+from a cmux terminal that can request Automation access. Then run
 `cmux workspace list --json`; reuse an idle `REA Hopper` workspace for this
 task after checking `cmux read-screen --workspace <ref> --lines 30`. Do not
 send into another task's live process or a draft. If there is no live cmux
@@ -77,17 +80,18 @@ can receive Automation consent. Send the command to the suitable workspace,
 then read its result:
 
 ```bash
-cmux send --workspace <ref> "HOPPER_LAUNCHER_PATH='/Users/lars/Applications/Hopper Disassembler.app/Contents/MacOS/hopper' rea analyze '/absolute/path/to/binary' --provider hopper --json\n"
+cmux send --workspace <ref> "hopper query import_binary --path '/absolute/path/to/binary'\n"
 cmux read-screen --workspace <ref> --scrollback --lines 200
 ```
 
-Only when no suitable workspace exists, create one with the pinned launcher:
+Only when no suitable workspace exists, create one:
 
 ```bash
 cmux workspace create --name 'REA Hopper' --cwd "$PWD" \
-  --env 'HOPPER_LAUNCHER_PATH=/Users/lars/Applications/Hopper Disassembler.app/Contents/MacOS/hopper' \
-  --command "rea analyze '/absolute/path/to/binary' --provider hopper --json"
+  --command "hopper query import_binary --path '/absolute/path/to/binary'"
 ```
+
+Then give REA the saved `.hop` path from the result.
 
 Check the actual output and REA Evidence before inferring success. If macOS
 prompts for Automation, the operator must approve it. Keep a task-relevant

@@ -35,7 +35,11 @@ unavailable, read [connection and recovery](references/connection-and-recovery.m
 Diagnose the observed blocker, continue useful supported work, and resume the
 original task after repair. Client approval, shell PATH, registration and engine
 availability have different remedies; avoid repeating setup for all of them.
-For a macOS Hopper Apple Events denial, prefer the
+For a macOS binary on the Hopper provider, import it first with
+`hopper query import_binary --path <binary>` from the
+[Hopper skill](../hopper/SKILL.md): it imports, waits for analysis and saves a
+`.hop` that REA can open. Do not import raw binaries through `rea inspect` or
+`rea analyze` on this Mac. For a Hopper Apple Events denial, prefer the
 [cmux-hosted fallback](references/connection-and-recovery.md#macos-hopper-apple-events-through-cmux)
 when cmux is installed, instead of repeatedly starting REA from the denied host.
 If the host times out without a REA result, do not repeat the unchanged call or
