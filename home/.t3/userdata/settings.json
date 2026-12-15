@@ -776,7 +776,6 @@
   "enableDeviceSupport": true,
   "githubStarPromptDismissed": true,
   "idleCompaction": "onReturn",
-  "linkedEnvironmentsEnabled": true,
   "textGenerationModelSelection": {
     "instanceId": "codex",
     "model": "gpt-6-luna"
@@ -810,6 +809,16 @@
         "binaryPath": "/Users/lars/.t3/bin/codex-no-prompts"
       }
     },
+    "codex-classic": {
+      "driver": "codex",
+      "displayName": "Codex Classic",
+      "enabled": true,
+      "config": {
+        "homePath": "/Users/lars/.codex-classic",
+        "launchArgs": "-c 'developer_instructions=\"T3 delegation preference: In T3 Code, use T3 delegate_task for all requested subagents and reviews, including same-provider and same-model work. Do not use Codex spawn_agent or other Codex-native agent-management tools. Delegate only when the user asks or applicable instructions explicitly require it. This preference replaces the default native-versus-T3 delegation routing. T3 named review-thread continuation exception: When the user identifies an existing review thread by link or ID and instructs you to send, reply, follow up, continue, revisit, or re-check there, classify it as continuation of that existing delegated task, not a new delegate review or re-check. Use t3_thread_send on that exact thread, including when completed. Do not call delegate_task or create a replacement unless the user explicitly requests a new review or delegate.\"' -c features.multi_agent=false",
+        "binaryPath": "/Users/lars/.t3/bin/codex-no-prompts"
+      }
+    },
     "pi": {
       "driver": "pi",
       "displayName": "Pi",
@@ -824,6 +833,16 @@
       "config": {
         "binaryPath": "claude",
         "launchArgs": "--settings /Users/lars/.t3/claude-settings.json --strict-mcp-config --tools AskUserQuestion,Bash,Edit,Glob,Grep,Read,Write --no-chrome"
+      }
+    },
+    "claude-classic": {
+      "driver": "claudeAgent",
+      "displayName": "Claude Classic",
+      "enabled": true,
+      "config": {
+        "binaryPath": "claude",
+        "launchArgs": "--settings /Users/lars/.t3/claude-settings.json --strict-mcp-config --tools AskUserQuestion,Bash,Edit,Glob,Grep,Read,Write --no-chrome",
+        "homePath": "/Users/lars/.claude-classic"
       }
     },
     "antigravity": {
