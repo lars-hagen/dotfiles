@@ -66,7 +66,7 @@ for d in "$H"/.config/*(/N); do
 done
 
 # Agent configuration entries; runtime data stays in each agent's own home.
-for agent in .agents .claude .claude-ant .claude-classic .codex-classic .pi/agent; do
+for agent in .agents .claude .claude-ant .claude-classic .claude-classic-ant .codex-classic .pi/agent; do
   for entry in "$H/$agent"/*(N); do link "$entry" "$HOME/$agent/${entry:t}"; done
 done
 
@@ -80,7 +80,7 @@ for entry in "$H"/.t3/*(.N) "$H"/.t3/userdata/*(.N); do
 done
 
 # One skill tree for every agent. Claude discovers skills only in its own home.
-for claude_home in .claude .claude-ant .claude-classic; do
+for claude_home in .claude .claude-ant .claude-classic .claude-classic-ant; do
   for skill in "$H/.agents/skills"/*(-/N); do
     link "$skill" "$HOME/$claude_home/skills/${skill:t}"
   done

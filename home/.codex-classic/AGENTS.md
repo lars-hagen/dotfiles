@@ -68,7 +68,7 @@ These are my working preferences. Follow applicable system, developer, and tool 
 
 ## Skills
 
-Many installed capabilities are deliberately omitted from initial context. Before improvising a workflow in the areas below, consult `/Users/lars/.config/opencode/SKILL_DOCS.md`, select the relevant skill, then read its `SKILL.md` and follow it. Do not assume a capability is unavailable because it is absent from the visible tool list.
+Many installed capabilities are deliberately omitted from initial context. Before improvising a workflow in the areas below, consult `/Users/lars/.agents/SKILL_INDEX.md`, select the relevant skill, then read its `SKILL.md` and follow it. Do not assume a capability is unavailable because it is absent from the visible tool list.
 
 - **Web research and extraction:** `google-search`, `parallel-search`, `exa-search`, and `pagecap` cover broad discovery, semantic/filtered search, URL extraction, crawling, and rendered SPA/PDF content.
 - **Browser and authenticated services:** `playwright-cli`, `playwright-stealth`, and `api-maker` cover browser automation, automation-sensitive sites, authenticated exploration, and reusable extraction adapters.
